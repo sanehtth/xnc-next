@@ -3,7 +3,7 @@ import { db, doc, getDoc } from "../firebase/client.js";
 // Read-only lookup. No profile creation, update, migration, or lastActiveAt write.
 // The Console screenshot shows the existing collection named "người dùng".
 // The earlier starter ZIP used "users", so this module checks it as a fallback.
-const PROFILE_COLLECTIONS = ["người dùng", "users"];
+const PROFILE_COLLECTIONS = ["memberRequests", "users", "người dùng"];
 
 export async function readExistingProfile(uid) {
   for (const collectionName of PROFILE_COLLECTIONS) {

@@ -1,5 +1,6 @@
 import {
   auth, googleProvider, onAuthStateChanged, signInWithPopup, signOut,
+  functions, httpsCallable,
 } from "./firebase/client.js";
 import { readExistingProfile, resolveRole } from "./core/profile.js";
 
@@ -7,7 +8,12 @@ const $ = (id) => document.getElementById(id);
 const loginButton = $("login-button");
 const logoutButton = $("logout-button");
 const connectionState = $("connection-state");
+const BOOTSTRAP_ADMIN_EMAIL = "sane.htth@gmail.com";
+const ROLES = ["guest", "member", "contributor", "creator", "ceo", "admin", "founder"];
+const STATUSES = ["none", "pending", "approved", "rejected", "blocked"];
 let toastTimer;
+let accountCache = [];
+let isAdmin = false;
 
 function toast(message) {
   const el = $("toast");
@@ -16,13 +22,21 @@ function toast(message) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove("show"), 3600);
 }
-
 function setConnection(label, state = "pending") {
   connectionState.innerHTML = `<i></i>${label}`;
   connectionState.dataset.state = state;
 }
-
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
+}
+function callable(name) { return httpsCallable(functions, name); }
+function showAdminAccess(enabled) {
+  isAdmin = enabled;
+  $("admin-nav").classList.toggle("hidden", !enabled);
+  $("admin-area").classList.toggle("hidden", !enabled);
+}
 function showSignedOut() {
+  showAdminAccess(false);
   loginButton.classList.remove("hidden");
   $("account-chip").classList.add("hidden");
   $("session-title").textContent = "Chưa đăng nhập";
@@ -42,7 +56,7 @@ async function showSignedIn(user) {
   $("user-avatar").src = user.photoURL || "";
   $("user-label").textContent = user.displayName || user.email || "Tài khoản";
   $("session-title").textContent = `Xin chào, ${user.displayName || "thành viên XNC"}`;
-  $("session-description").textContent = "Authentication thành công. Đang đọc hồ sơ hiện có ở chế độ chỉ đọc.";
+  $("session-description").textContent = "Authentication thành công. Đang đọc hồ sơ và kiểm tra quyền truy cập.";
   $("auth-status").textContent = "Đã xác thực";
   $("profile-uid").textContent = user.uid;
   $("profile-email").textContent = user.email || "Không có email";
@@ -55,40 +69,140 @@ async function showSignedIn(user) {
       $("profile-role").textContent = resolved.role;
       $("profile-role-status").textContent = resolved.status;
       $("profile-status").textContent = `Hồ sơ: tìm thấy trong ${result.collectionName}`;
-      $("profile-message").textContent = "Đã đọc hồ sơ thành công. Không có dữ liệu nào được ghi hoặc thay đổi.";
+      $("profile-message").textContent = "Đã đọc hồ sơ thành công.";
+      const tokenResult = await user.getIdTokenResult();
+      showAdminAccess((String(user.email || "").toLowerCase() === BOOTSTRAP_ADMIN_EMAIL && user.emailVerified) || tokenResult.claims.xncAdmin === true);
     } else {
       $("profile-source").textContent = "Không tìm thấy";
       $("profile-role").textContent = "guest (mặc định hiển thị)";
       $("profile-role-status").textContent = "Chưa có hồ sơ";
       $("profile-status").textContent = "Hồ sơ: chưa có document phù hợp";
-      $("profile-message").textContent = "Tài khoản đã đăng nhập nhưng chưa tìm thấy document trùng UID trong 'người dùng' hoặc 'users'. Phiên bản này không tự tạo hồ sơ.";
+      $("profile-message").textContent = "Tài khoản đã đăng nhập nhưng chưa tìm thấy hồ sơ. Không tự tạo hồ sơ.";
+      const tokenResult = await user.getIdTokenResult();
+      showAdminAccess((String(user.email || "").toLowerCase() === BOOTSTRAP_ADMIN_EMAIL && user.emailVerified) || tokenResult.claims.xncAdmin === true);
     }
+    if (isAdmin) await loadAccounts();
   } catch (error) {
     console.error("Profile read failed:", error);
     $("profile-source").textContent = "Đọc thất bại";
     $("profile-status").textContent = "Hồ sơ: lỗi truy cập";
-    $("profile-message").textContent = `Không đọc được hồ sơ: ${error.code || error.message}. Kiểm tra Firestore Rules và document ID.`;
+    $("profile-message").textContent = `Không đọc được hồ sơ: ${error.code || error.message}. Kiểm tra Firestore Rules.`;
+    // Bootstrap admin can still enter the panel; the callable will enforce server authorization.
+    const tokenResult = await user.getIdTokenResult();
+    showAdminAccess((String(user.email || "").toLowerCase() === BOOTSTRAP_ADMIN_EMAIL && user.emailVerified) || tokenResult.claims.xncAdmin === true);
+  }
+}
+
+function defaultRoleFor(account) {
+  if (account.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL) return "admin";
+  if (account.role && ROLES.includes(account.role)) return account.role;
+  if (account.email.toLowerCase() === "test@gmail.com") return "guest";
+  return "member";
+}
+
+function renderAccounts() {
+  const body = $("account-table-body");
+  if (!accountCache.length) {
+    body.innerHTML = '<tr><td colspan="5" class="table-empty">Không tìm thấy tài khoản Authentication.</td></tr>';
+    return;
+  }
+  body.innerHTML = accountCache.map(account => {
+    const role = ROLES.includes(account.role) ? account.role : defaultRoleFor(account);
+    const status = STATUSES.includes(account.status) ? account.status : (role === "guest" ? "none" : "approved");
+    const roleOptions = ROLES.map(item => `<option value="${item}" ${item === role ? "selected" : ""}>${item}</option>`).join("");
+    const statusOptions = STATUSES.map(item => `<option value="${item}" ${item === status ? "selected" : ""}>${item}</option>`).join("");
+    const sourceLabel = account.hasMemberRequest ? "memberRequests" : account.profileSource === "none" ? "Chưa có hồ sơ" : `${account.profileSource} · chưa đồng bộ`;
+    return `<tr data-uid="${escapeHTML(account.uid)}">
+      <td><div class="account-primary">${escapeHTML(account.displayName || "Chưa có tên")}</div><div class="account-secondary">${escapeHTML(account.email || "Không có email")}</div><div class="account-secondary">UID: ${escapeHTML(account.uid)}</div></td>
+      <td><span class="account-flag">${escapeHTML(sourceLabel)}</span></td>
+      <td><select class="role-select" aria-label="Vai trò">${roleOptions}</select></td>
+      <td><select class="status-select" aria-label="Trạng thái">${statusOptions}</select></td>
+      <td><button class="button button-outline save-account" ${account.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL ? "disabled title=\"Tài khoản Admin gốc không thể hạ quyền\"" : ""}>Lưu quyền</button></td>
+    </tr>`;
+  }).join("");
+}
+
+async function loadAccounts() {
+  if (!isAdmin) return;
+  $("refresh-accounts").disabled = true;
+  $("admin-count").textContent = "Đang tải tài khoản…";
+  try {
+    const result = await callable("listXncAccounts")();
+    accountCache = result.data.accounts || [];
+    $("admin-count").textContent = `${accountCache.length} tài khoản Authentication · ${accountCache.filter(a => !a.hasMemberRequest).length} hồ sơ cần khởi tạo`;
+    $("admin-note").textContent = "Danh sách lấy trực tiếp từ Firebase Authentication; hồ sơ được đối chiếu với memberRequests, users và người dùng.";
+    renderAccounts();
+    $("admin-result").textContent = "Đã tải danh sách. Các document đã tồn tại trong memberRequests sẽ không bị ghi đè khi khởi tạo.";
+  } catch (error) {
+    console.error(error);
+    $("admin-count").textContent = "Không tải được danh sách";
+    $("admin-result").textContent = `Lỗi: ${error.code || error.message}. Kiểm tra Cloud Functions đã deploy và quyền Admin.`;
+    toast("Không thể tải danh sách tài khoản.");
+  } finally {
+    $("refresh-accounts").disabled = false;
   }
 }
 
 loginButton.addEventListener("click", async () => {
   loginButton.disabled = true;
-  try {
-    await signInWithPopup(auth, googleProvider);
-  } catch (error) {
-    console.error(error);
-    toast(`Đăng nhập thất bại: ${error.code || error.message}`);
-  } finally {
-    loginButton.disabled = false;
-  }
+  try { await signInWithPopup(auth, googleProvider); }
+  catch (error) { console.error(error); toast(`Đăng nhập thất bại: ${error.code || error.message}`); }
+  finally { loginButton.disabled = false; }
 });
-
 logoutButton.addEventListener("click", async () => {
   try { await signOut(auth); toast("Đã đăng xuất."); }
   catch (error) { toast(`Đăng xuất thất bại: ${error.message}`); }
 });
 
-onAuthStateChanged(auth, async (user) => {
+$("refresh-accounts").addEventListener("click", loadAccounts);
+$("initialize-accounts").addEventListener("click", async () => {
+  if (!isAdmin) return toast("Bạn không có quyền quản trị.");
+  const missing = accountCache.filter(account => !account.hasMemberRequest);
+  if (!missing.length) return toast("Tất cả tài khoản đã có hồ sơ memberRequests.");
+  const accounts = missing.map(account => ({ uid: account.uid, role: defaultRoleFor(account) }));
+  const summary = accounts.map(item => {
+    const account = missing.find(a => a.uid === item.uid);
+    return `${account.email || item.uid} → ${item.role}`;
+  }).join("\n");
+  if (!window.confirm(`Tạo ${accounts.length} hồ sơ memberRequests còn thiếu?\n\n${summary}\n\nHồ sơ hiện có sẽ được giữ nguyên.`)) return;
+  const button = $("initialize-accounts");
+  button.disabled = true;
+  try {
+    const result = await callable("initializeXncAccountProfiles")({ accounts });
+    $("admin-result").textContent = `Hoàn tất: tạo mới ${result.data.created}; giữ nguyên ${result.data.kept} hồ sơ đã tồn tại.`;
+    toast(`Đã khởi tạo ${result.data.created} hồ sơ.`);
+    await loadAccounts();
+  } catch (error) {
+    console.error(error);
+    $("admin-result").textContent = `Khởi tạo thất bại: ${error.code || error.message}`;
+    toast("Khởi tạo hồ sơ thất bại.");
+  } finally { button.disabled = false; }
+});
+
+$("account-table-body").addEventListener("click", async event => {
+  const button = event.target.closest(".save-account");
+  if (!button) return;
+  const row = button.closest("tr");
+  const uid = row.dataset.uid;
+  const account = accountCache.find(item => item.uid === uid);
+  if (!account) return;
+  const role = row.querySelector(".role-select").value;
+  const status = row.querySelector(".status-select").value;
+  if (account.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL && role !== "admin") return toast("Không thể hạ quyền Admin gốc.");
+  button.disabled = true;
+  try {
+    await callable("updateXncAccountRole")({ uid, role, status });
+    $("admin-result").textContent = `Đã cập nhật ${account.email}: role=${role}, status=${status}.`;
+    toast("Đã cập nhật quyền tài khoản.");
+    await loadAccounts();
+  } catch (error) {
+    console.error(error);
+    $("admin-result").textContent = `Cập nhật thất bại: ${error.code || error.message}`;
+    toast("Không thể cập nhật quyền.");
+  } finally { button.disabled = false; }
+});
+
+onAuthStateChanged(auth, async user => {
   if (user) {
     setConnection("Firebase đã kết nối", "ok");
     await showSignedIn(user);
@@ -98,66 +212,13 @@ onAuthStateChanged(auth, async (user) => {
   }
 });
 
-/*
- * Experience and Creation are separate panels, not anchor destinations.
- * Switching areas does not reload the page or touch Firebase session state.
- */
-const AREA_STORAGE_KEY = "xnc-next-active-area";
-
-function setActiveArea(area, { persist = true } = {}) {
-  const selectedArea = area === "creation" ? "creation" : "experience";
-  const experienceActive = selectedArea === "experience";
-  const experiencePanel = $("experience-area");
-  const creationPanel = $("creation-area");
-
-  experiencePanel.hidden = !experienceActive;
-  creationPanel.hidden = experienceActive;
-
-  document.querySelectorAll(".nav-item").forEach(tab => {
-    const active = tab.dataset.area === selectedArea;
-    tab.classList.toggle("active", active);
-    tab.setAttribute("aria-selected", String(active));
-    tab.tabIndex = active ? 0 : -1;
-  });
-
-  if (persist) {
-    try { localStorage.setItem(AREA_STORAGE_KEY, selectedArea); }
-    catch (error) { console.warn("Could not save selected XNC area:", error); }
-  }
-}
-
 document.querySelectorAll("[data-area]").forEach(button => {
   button.addEventListener("click", () => {
-    setActiveArea(button.dataset.area);
-    if (!button.classList.contains("nav-item")) {
-      const panel = button.dataset.area === "creation" ? $("creation-area") : $("experience-area");
-      panel.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
+    const area = button.dataset.area;
+    if (area === "admin" && !isAdmin) return toast("Bạn không có quyền truy cập Admin.");
+    document.querySelectorAll(".nav-item").forEach(item => item.classList.toggle("active", item.dataset.area === area));
+    const target = area === "creation" ? $("creation-area") : area === "admin" ? $("admin-area") : $("experience-area");
+    target.scrollIntoView({ behavior: "smooth", block: "start" });
   });
 });
-
-const areaTabs = [...document.querySelectorAll(".nav-item")];
-areaTabs.forEach((tab, index) => {
-  tab.addEventListener("keydown", event => {
-    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-    event.preventDefault();
-    let nextIndex = index;
-    if (event.key === "ArrowRight") nextIndex = (index + 1) % areaTabs.length;
-    if (event.key === "ArrowLeft") nextIndex = (index - 1 + areaTabs.length) % areaTabs.length;
-    if (event.key === "Home") nextIndex = 0;
-    if (event.key === "End") nextIndex = areaTabs.length - 1;
-    areaTabs[nextIndex].focus();
-    setActiveArea(areaTabs[nextIndex].dataset.area);
-  });
-});
-
-let initialArea = "experience";
-try {
-  const savedArea = localStorage.getItem(AREA_STORAGE_KEY);
-  if (savedArea === "experience" || savedArea === "creation") initialArea = savedArea;
-} catch (error) {
-  console.warn("Could not restore selected XNC area:", error);
-}
-setActiveArea(initialArea, { persist: false });
-
 setConnection("Đang kết nối Firebase", "pending");

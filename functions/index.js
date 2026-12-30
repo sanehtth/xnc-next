@@ -1,0 +1,1506 @@
+const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { initializeApp } = require('firebase-admin/app');
+const { getFirestore, FieldValue } = require('firebase-admin/firestore');
+const { randomInt } = require('crypto');
+
+initializeApp();
+const db = getFirestore();
+const REGION = 'asia-southeast1';
+const ADMIN_EMAIL = 'sane.htth@gmail.com';
+const MODULES = new Set([
+  'user_verification', 'story_content', 'image_video', 'mission_event',
+  'shop_price', 'transaction', 'risk_exception'
+]);
+
+function requireAuth(request) {
+  if (!request.auth?.uid) throw new HttpsError('unauthenticated', 'Bạn cần đăng nhập.');
+  return request.auth;
+}
+async function profile(uid) {
+  const snap = await db.doc(`memberRequests/${uid}`).get();
+  return snap.exists ? snap.data() : {};
+}
+async function requireAdmin(request) {
+  const auth = requireAuth(request);
+  const p = await profile(auth.uid);
+  const role = String(p.role || p.membership?.role || '').toLowerCase();
+  const status = String(p.status || p.membership?.status || '').toLowerCase();
+  if (!(String(auth.token.email || '').toLowerCase() === ADMIN_EMAIL && auth.token.email_verified === true) && auth.token.xncAdmin !== true) {
+    throw new HttpsError('permission-denied', 'Chỉ Admin/Founder được thao tác.');
+  }
+  return auth;
+}
+function cleanString(value, max = 160) {
+  return String(value ?? '').trim().slice(0, max);
+}
+
+// Generate a unique XNC Member ID (IDM) using a Firestore daily counter.
+// Format: XNC + YYYYMMDD (Vietnam date) + 8-digit sequence.
+function memberIdmDateKey(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return `${values.year}${values.month}${values.day}`;
+}
+function formatMemberIdm(dateKey, sequence) {
+  return `XNC${dateKey}${String(sequence).padStart(8, '0')}`;
+}
+
+// Audit approved member profiles and report missing IDM/template fields.
+const MEMBER_TEMPLATE_DEFAULTS = {
+  permissions: { wall_post: true, submit_content: false, publish_content: false, approve_member: false, view_reports: false, import_export: false, shop_transactions: false },
+  stats: { coin: 100, level: 1, xp: 0, contributionPoints: 0 },
+  metrics: { FI: 0, PI: 0, PIStar: 0 },
+  traits: { competitiveness: 0, creativity: 0, perfectionism: 0, playfulness: 0, selfImprovement: 0, sociability: 0 },
+  times: { CS: 0, GV: 0, TTF: 0 }
+};
+function isMissingMemberValue(value) {
+  return value === undefined || value === null || value === '';
+}
+function getMissingMemberFields(data) {
+  const missing = [];
+  if (isMissingMemberValue(data.idm) && isMissingMemberValue(data.joinCode) && isMissingMemberValue(data.joincode)) missing.push('idm');
+  for (const [group, defaults] of Object.entries(MEMBER_TEMPLATE_DEFAULTS)) {
+    const current = data[group] && typeof data[group] === 'object' ? data[group] : {};
+    for (const key of Object.keys(defaults)) if (isMissingMemberValue(current[key])) missing.push(`${group}.${key}`);
+  }
+  for (const key of ['uid', 'email', 'displayName', 'nickname', 'photoURL', 'bio', 'provider', 'role', 'status']) {
+    if (isMissingMemberValue(data[key])) missing.push(key);
+  }
+  if (isMissingMemberValue(data.approvedBy?.uid)) missing.push('approvedBy.uid');
+  if (isMissingMemberValue(data.approvedBy?.email)) missing.push('approvedBy.email');
+  for (const key of ['xp', 'level', 'coin', 'contributionPoints']) {
+    if (isMissingMemberValue(data[key])) missing.push(key);
+  }
+  return missing;
+}
+exports.checkApprovedMembers = onCall({ region: REGION }, async request => {
+  await requireAdmin(request);
+  const snap = await db.collection('memberRequests').where('status', '==', 'approved').limit(500).get();
+  const members = snap.docs.map(doc => {
+    const data = doc.data();
+    const missingFields = getMissingMemberFields(data);
+    return {
+      uid: doc.id,
+      displayName: data.displayName || data.nickname || data.name || 'Chưa có tên',
+      email: data.email || '',
+      idm: data.idm || data.joinCode || data.joincode || '',
+      missingFields
+    };
+  }).filter(member => member.missingFields.length);
+  return { totalApproved: snap.size, needsUpdate: members.length, members };
+});
+
+exports.backfillApprovedMembers = onCall({ region: REGION, timeoutSeconds: 540, memory: '512MiB' }, async request => {
+  const auth = await requireAdmin(request);
+  const snap = await db.collection('memberRequests').where('status', '==', 'approved').limit(500).get();
+  let updated = 0;
+  let skipped = 0;
+  const results = [];
+  for (const doc of snap.docs) {
+    const ref = doc.ref;
+    try {
+      const changed = await db.runTransaction(async tx => {
+        const currentSnap = await tx.get(ref);
+        if (!currentSnap.exists) return false;
+        const old = currentSnap.data();
+        if (String(old.status || '').toLowerCase() !== 'approved') return false;
+        const patch = {};
+        const now = FieldValue.serverTimestamp();
+        const idm = cleanString(old.idm || old.joinCode || old.joincode, 64);
+        if (!idm) {
+          const dateKey = memberIdmDateKey();
+          const counterRef = db.doc(`memberIdmCounters/${dateKey}`);
+          const counterSnap = await tx.get(counterRef);
+          const sequence = Number(counterSnap.exists ? counterSnap.data().lastSequence || 0 : 0) + 1;
+          if (!Number.isSafeInteger(sequence) || sequence < 1) throw new HttpsError('failed-precondition', 'Bộ đếm IDM không hợp lệ.');
+          const newIdm = formatMemberIdm(dateKey, sequence);
+          tx.set(counterRef, { lastSequence: sequence, updatedAt: now }, { merge: true });
+          patch.idm = newIdm;
+          patch.joinCode = newIdm;
+        } else {
+          if (isMissingMemberValue(old.idm)) patch.idm = idm;
+          if (isMissingMemberValue(old.joinCode)) patch.joinCode = idm;
+        }
+
+        const displayName = old.displayName || old.nickname || old.name || old.email || 'Thành viên XNC';
+        const topDefaults = {
+          uid: doc.id, email: old.email || '', displayName, nickname: old.nickname || displayName,
+          photoURL: old.photoURL || old.avatar || '', bio: old.bio || '',
+          provider: old.provider || 'google', role: old.role || 'member', status: 'approved'
+        };
+        for (const [key, value] of Object.entries(topDefaults)) if (isMissingMemberValue(old[key])) patch[key] = value;
+        if (isMissingMemberValue(old.approvedBy?.uid)) patch['approvedBy.uid'] = old.approvedBy?.uid || old.approvedByUid || 'system-backfill';
+        if (isMissingMemberValue(old.approvedBy?.email)) patch['approvedBy.email'] = old.approvedBy?.email || old.approvedByEmail || '';
+
+        const numDefaults = {
+          xp: Number.isFinite(Number(old.xp ?? old.stats?.xp)) ? Number(old.xp ?? old.stats?.xp ?? 0) : 0,
+          level: Number.isFinite(Number(old.level ?? old.stats?.level)) && Number(old.level ?? old.stats?.level) > 0 ? Number(old.level ?? old.stats?.level) : 1,
+          coin: Number.isFinite(Number(old.coin ?? old.stats?.coin)) && Number(old.coin ?? old.stats?.coin) >= 0 ? Number(old.coin ?? old.stats?.coin) : 100,
+          contributionPoints: Number.isFinite(Number(old.contributionPoints ?? old.cp ?? old.stats?.contributionPoints ?? old.stats?.cp)) && Number(old.contributionPoints ?? old.cp ?? old.stats?.contributionPoints ?? old.stats?.cp) >= 0 ? Number(old.contributionPoints ?? old.cp ?? old.stats?.contributionPoints ?? old.stats?.cp) : 0
+        };
+        for (const [key, value] of Object.entries(numDefaults)) if (isMissingMemberValue(old[key])) patch[key] = value;
+
+        for (const [group, defaults] of Object.entries(MEMBER_TEMPLATE_DEFAULTS)) {
+          const current = old[group] && typeof old[group] === 'object' ? old[group] : {};
+          for (const [key, value] of Object.entries(defaults)) if (isMissingMemberValue(current[key])) patch[`${group}.${key}`] = value;
+        }
+        const stats = old.stats && typeof old.stats === 'object' ? old.stats : {};
+        for (const key of ['coin', 'level', 'xp', 'contributionPoints']) {
+          const value = numDefaults[key];
+          if (isMissingMemberValue(stats[key])) patch[`stats.${key}`] = value;
+        }
+        if (!old.approvedAt) patch.approvedAt = now;
+        if (!old.createdAt) patch.createdAt = now;
+        patch.updatedAt = now;
+        if (Object.keys(patch).length) tx.update(ref, patch);
+        return Object.keys(patch).length > 0;
+      });
+      if (changed) updated++; else skipped++;
+      results.push({ uid: doc.id, ok: true, updated: changed });
+    } catch (error) {
+      skipped++;
+      results.push({ uid: doc.id, ok: false, error: String(error?.message || error) });
+    }
+  }
+  return { ok: true, totalApproved: snap.size, updated, skipped, results, updatedBy: auth.uid };
+});
+function hasPath(obj, path) {
+  return path.split('.').reduce((v, key) => v == null ? undefined : v[key], obj) !== undefined;
+}
+function autoDecision(policy, payload, riskFlags) {
+  if (!policy?.enabled || !policy?.autoApprove) return false;
+  if (riskFlags.length) return false;
+  const required = Array.isArray(policy.requiredFields) ? policy.requiredFields : [];
+  if (!required.length) return false; // Không tự duyệt khi policy chưa có điều kiện cụ thể.
+  return required.every(path => hasPath(payload, path));
+}
+
+exports.saveApprovalPolicy = onCall({ region: REGION }, async request => {
+  const auth = await requireAdmin(request);
+  const moduleKey = cleanString(request.data?.module, 60);
+  if (!MODULES.has(moduleKey)) throw new HttpsError('invalid-argument', 'Module không hợp lệ.');
+  const data = request.data?.policy || {};
+  const requiredFields = Array.isArray(data.requiredFields)
+    ? [...new Set(data.requiredFields.map(v => cleanString(v, 100)).filter(Boolean))].slice(0, 20)
+    : [];
+  const policy = {
+    module: moduleKey,
+    enabled: data.enabled === true,
+    autoApprove: data.autoApprove === true && requiredFields.length > 0,
+    requiredFields,
+    note: cleanString(data.note, 500),
+    updatedBy: auth.uid,
+    updatedAt: FieldValue.serverTimestamp(),
+    version: Number.isInteger(data.version) ? data.version + 1 : 1
+  };
+  await db.doc(`approvalPolicies/${moduleKey}`).set(policy, { merge: true });
+  await db.collection('approvalAudit').add({
+    action: 'policy_updated', module: moduleKey, actorUid: auth.uid,
+    policyVersion: policy.version, createdAt: FieldValue.serverTimestamp()
+  });
+  return { ok: true, policy: { ...policy, updatedAt: null } };
+});
+
+exports.submitApprovalRequest = onCall({ region: REGION }, async request => {
+  const auth = requireAuth(request);
+  const moduleKey = cleanString(request.data?.module, 60);
+  if (!MODULES.has(moduleKey)) throw new HttpsError('invalid-argument', 'Module không hợp lệ.');
+  const payload = request.data?.payload;
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new HttpsError('invalid-argument', 'Payload phải là object.');
+  }
+  const riskFlags = Array.isArray(request.data?.riskFlags)
+    ? request.data.riskFlags.map(v => cleanString(v, 100)).filter(Boolean).slice(0, 20)
+    : [];
+  const policySnap = await db.doc(`approvalPolicies/${moduleKey}`).get();
+  const policy = policySnap.exists ? policySnap.data() : null;
+  const automatic = autoDecision(policy, payload, riskFlags);
+  const status = automatic ? 'auto_approved' : 'pending_review';
+  const ref = await db.collection('approvalRequests').add({
+    module: moduleKey,
+    requesterUid: auth.uid,
+    requesterEmail: auth.token.email || null,
+    payload,
+    riskFlags,
+    status,
+    decision: automatic ? 'approved' : 'manual_review',
+    decisionReason: automatic ? 'Đủ điều kiện theo chính sách đang bật.' : (riskFlags.length ? 'Có cờ rủi ro; cần người duyệt.' : 'Chính sách chưa bật hoặc chưa đủ điều kiện tự duyệt.'),
+    policyVersion: policy?.version || 0,
+    createdAt: FieldValue.serverTimestamp(),
+    decidedAt: automatic ? FieldValue.serverTimestamp() : null,
+    decidedBy: automatic ? 'system' : null
+  });
+  await db.collection('approvalAudit').add({
+    action: automatic ? 'auto_approved' : 'submitted', requestId: ref.id,
+    module: moduleKey, actorUid: auth.uid, createdAt: FieldValue.serverTimestamp()
+  });
+  return { ok: true, requestId: ref.id, status };
+});
+
+exports.reviewApprovalRequest = onCall({ region: REGION }, async request => {
+  const auth = await requireAdmin(request);
+  const requestId = cleanString(request.data?.requestId, 150);
+  const decision = cleanString(request.data?.decision, 30);
+  const note = cleanString(request.data?.note, 500);
+  if (!requestId || !['approved', 'rejected', 'needs_changes'].includes(decision)) {
+    throw new HttpsError('invalid-argument', 'Yêu cầu hoặc quyết định không hợp lệ.');
+  }
+  const ref = db.doc(`approvalRequests/${requestId}`);
+  await db.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new HttpsError('not-found', 'Không tìm thấy yêu cầu.');
+    const item = snap.data();
+    if (item.status !== 'pending_review') throw new HttpsError('failed-precondition', 'Yêu cầu này đã được xử lý.');
+    if (item.requesterUid === auth.uid) throw new HttpsError('permission-denied', 'Không thể tự duyệt yêu cầu của chính mình.');
+    tx.update(ref, {
+      status: decision,
+      decision,
+      decisionReason: note,
+      decidedBy: auth.uid,
+      decidedAt: FieldValue.serverTimestamp()
+    });
+    const auditRef = db.collection('approvalAudit').doc();
+    tx.set(auditRef, { action: decision, requestId, module: item.module, actorUid: auth.uid, note, createdAt: FieldValue.serverTimestamp() });
+  });
+  return { ok: true };
+});
+
+
+
+// ============================================================
+// XNC MEMBER REGISTRATION STATUS — read-only callable for the homepage.
+// Google sign-in alone never creates a memberRequests profile.
+exports.checkMemberStatus = onCall({ region: REGION, cors: ["https://xom1000chuyen.netlify.app"] }, async request => {
+  const auth = requireAuth(request);
+  const uid = auth.uid;
+  const [profileSnap, queueSnap] = await Promise.all([
+    db.doc(`memberRequests/${uid}`).get(),
+    db.doc(`memberJoinRequests/${uid}`).get()
+  ]);
+
+  const member = profileSnap.exists ? profileSnap.data() : {};
+  const queue = queueSnap.exists ? queueSnap.data() : {};
+  const role = String(member.role || member.membership?.role || '').toLowerCase();
+  const status = String(member.status || member.membership?.status || '').toLowerCase();
+
+  if (profileSnap.exists && status === 'approved' && role && role !== 'guest') {
+    return {
+      state: 'member',
+      member: {
+        idm: member.idm || member.joinCode || member.joincode || '',
+        displayName: member.displayName || member.nickname || auth.token.name || 'Thành viên XNC',
+        role,
+        level: Number(member.level ?? member.stats?.level ?? 1),
+        rank: member.rank || member.rankName || ''
+      }
+    };
+  }
+
+  const queueStatus = String(queue.status || '').toLowerCase();
+  if (queueStatus === 'pending') {
+    return { state: 'pending', submittedAt: queue.submittedAt?.toDate?.()?.toISOString?.() || null };
+  }
+  if (queueStatus === 'rejected') {
+    return {
+      state: 'rejected',
+      reviewNote: cleanString(queue.reviewNote || '', 500),
+      reviewedAt: queue.reviewedAt?.toDate?.()?.toISOString?.() || null
+    };
+  }
+
+  return { state: 'not_registered' };
+});
+
+// ============================================================
+// XNC MEMBER REGISTRATION — separate pending queue; member profile is created only after approval.
+exports.submitMemberRequest = onCall({ region: REGION }, async request => {
+  const auth = requireAuth(request);
+  if (request.data?.youtubeSubscribedConfirmed !== true) {
+    throw new HttpsError('failed-precondition', 'Bạn cần xác nhận đã đăng ký theo dõi kênh YouTube.');
+  }
+  const uid = auth.uid;
+  const profileRef = db.doc(`memberRequests/${uid}`);
+  const queueRef = db.doc(`memberJoinRequests/${uid}`);
+  await db.runTransaction(async tx => {
+    const [profileSnap, queueSnap] = await Promise.all([tx.get(profileRef), tx.get(queueRef)]);
+    const profileData = profileSnap.exists ? profileSnap.data() : {};
+    const role = String(profileData.role || '').toLowerCase();
+    const status = String(profileData.status || '').toLowerCase();
+    if (status === 'approved' && role !== 'guest') {
+      throw new HttpsError('already-exists', 'Tài khoản của bạn đã là thành viên.');
+    }
+    if (queueSnap.exists && String(queueSnap.data().status || '').toLowerCase() === 'pending') {
+      throw new HttpsError('already-exists', 'Yêu cầu của bạn đang chờ Admin duyệt.');
+    }
+    tx.set(queueRef, {
+      uid,
+      email: auth.token.email || null,
+      displayName: auth.token.name || null,
+      photoURL: auth.token.picture || null,
+      youtubeSubscribedConfirmed: true,
+      status: 'pending',
+      submittedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp()
+    }, { merge: true });
+  });
+  return { ok: true, status: 'pending', message: 'Đã gửi yêu cầu. Vui lòng chờ Admin duyệt.' };
+});
+
+exports.getPendingMemberJoinRequests = onCall({ region: REGION }, async request => {
+  await requireAdmin(request);
+  const snap = await db.collection('memberJoinRequests').where('status', '==', 'pending').limit(100).get();
+  const requests = snap.docs.map(doc => { const d = doc.data(); return { id: doc.id, uid: d.uid || doc.id, email: d.email || null, displayName: d.displayName || null, status: d.status || 'pending', submittedAt: d.submittedAt?.toDate?.()?.toISOString?.() || null }; });
+  requests.sort((a, b) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')));
+  return { requests };
+});
+
+exports.reviewMemberJoinRequest = onCall({ region: REGION }, async request => {
+  const auth = await requireAdmin(request);
+  const uid = cleanString(request.data?.uid, 128);
+  const decision = cleanString(request.data?.decision, 20).toLowerCase();
+  const note = cleanString(request.data?.note, 500);
+  if (!uid || !['approve', 'reject'].includes(decision)) {
+    throw new HttpsError('invalid-argument', 'UID hoặc quyết định không hợp lệ.');
+  }
+  if (uid === auth.uid) throw new HttpsError('permission-denied', 'Không thể tự duyệt yêu cầu của chính mình.');
+
+  const queueRef = db.doc(`memberJoinRequests/${uid}`);
+  const profileRef = db.doc(`memberRequests/${uid}`);
+
+  await db.runTransaction(async tx => {
+    const [queueSnap, profileSnap] = await Promise.all([tx.get(queueRef), tx.get(profileRef)]);
+    if (!queueSnap.exists) throw new HttpsError('not-found', 'Không tìm thấy yêu cầu đăng ký.');
+    const item = queueSnap.data();
+    if (String(item.status || '').toLowerCase() !== 'pending') {
+      throw new HttpsError('failed-precondition', 'Yêu cầu không còn ở trạng thái chờ duyệt.');
+    }
+
+    if (decision === 'approve') {
+      const old = profileSnap.exists ? profileSnap.data() : {};
+      const oldStats = old.stats && typeof old.stats === 'object' ? old.stats : {};
+      const oldPermissions = old.permissions && typeof old.permissions === 'object' ? old.permissions : {};
+      const oldMetrics = old.metrics && typeof old.metrics === 'object' ? old.metrics : {};
+      const oldTraits = old.traits && typeof old.traits === 'object' ? old.traits : {};
+      const oldTimes = old.times && typeof old.times === 'object' ? old.times : {};
+
+      // Keep an existing IDM. Migrate legacy joinCode/joincode into canonical `idm`.
+      let idm = cleanString(old.idm || old.joinCode || old.joincode, 64);
+      let counterRef = null;
+      let counterSnap = null;
+      let nextSequence = null;
+      if (!idm) {
+        const dateKey = memberIdmDateKey();
+        counterRef = db.doc(`memberIdmCounters/${dateKey}`);
+        counterSnap = await tx.get(counterRef);
+        nextSequence = Number(counterSnap.exists ? counterSnap.data().lastSequence || 0 : 0) + 1;
+        if (!Number.isSafeInteger(nextSequence) || nextSequence < 1) {
+          throw new HttpsError('failed-precondition', 'Không thể tạo số thứ tự IDM hợp lệ.');
+        }
+        idm = formatMemberIdm(dateKey, nextSequence);
+      }
+
+      const now = FieldValue.serverTimestamp();
+      const xp = Number.isSafeInteger(Number(old.xp ?? oldStats.xp)) ? Number(old.xp ?? oldStats.xp) : 0;
+      const level = Number.isSafeInteger(Number(old.level ?? oldStats.level)) && Number(old.level ?? oldStats.level) > 0
+        ? Number(old.level ?? oldStats.level) : 1;
+      const coin = Number.isSafeInteger(Number(old.coin ?? oldStats.coin)) && Number(old.coin ?? oldStats.coin) >= 0
+        ? Number(old.coin ?? oldStats.coin) : 100;
+      const contributionPoints = Number.isSafeInteger(Number(old.contributionPoints ?? old.cp ?? oldStats.contributionPoints ?? oldStats.cp))
+        && Number(old.contributionPoints ?? old.cp ?? oldStats.contributionPoints ?? oldStats.cp) >= 0
+        ? Number(old.contributionPoints ?? old.cp ?? oldStats.contributionPoints ?? oldStats.cp) : 0;
+
+      const memberProfile = {
+        ...old,
+        uid,
+        idm,
+        // Keep legacy aliases readable while the UI and older records migrate to `idm`.
+        joinCode: idm,
+        email: item.email || old.email || auth.token.email || null,
+        displayName: item.displayName || old.displayName || item.email || 'Thành viên XNC',
+        nickname: old.nickname || item.displayName || item.email || 'Thành viên XNC',
+        photoURL: item.photoURL || old.photoURL || old.avatar || '',
+        avatar: item.photoURL || old.avatar || old.photoURL || '',
+        bio: old.bio || '',
+        provider: old.provider || auth.token.firebase?.sign_in_provider || 'google',
+        role: 'member',
+        status: 'approved',
+        permissions: {
+          wall_post: true,
+          submit_content: false,
+          publish_content: false,
+          approve_member: false,
+          view_reports: false,
+          import_export: false,
+          shop_transactions: false,
+          ...oldPermissions
+        },
+        // Top-level balances are canonical for existing XNC transaction functions.
+        xp,
+        level,
+        coin,
+        contributionPoints,
+        // Keep the nested template structure in sync for template-based consumers.
+        stats: { ...oldStats, xp, level, coin, contributionPoints },
+        metrics: { FI: 0, PI: 0, PIStar: 0, ...oldMetrics },
+        traits: {
+          competitiveness: 0, creativity: 0, perfectionism: 0,
+          playfulness: 0, selfImprovement: 0, sociability: 0,
+          ...oldTraits
+        },
+        times: { CS: 0, GV: 0, TTF: 0, ...oldTimes },
+        memberRequest: {
+          ...(old.memberRequest && typeof old.memberRequest === 'object' ? old.memberRequest : {}),
+          status: 'approved',
+          youtubeSubscribedConfirmed: true,
+          submittedAt: item.submittedAt || FieldValue.serverTimestamp(),
+          reviewedAt: now,
+          reviewedBy: auth.uid,
+          reviewNote: note
+        },
+        approvedAt: now,
+        approvedBy: { uid: auth.uid, email: auth.token.email || '' },
+        createdAt: old.createdAt || now,
+        updatedAt: now
+      };
+
+      if (counterRef) {
+        tx.set(counterRef, {
+          lastSequence: nextSequence,
+          updatedAt: now
+        }, { merge: true });
+      }
+      tx.set(profileRef, memberProfile, { merge: true });
+    }
+
+    tx.update(queueRef, {
+      status: decision === 'approve' ? 'approved' : 'rejected',
+      reviewedAt: FieldValue.serverTimestamp(),
+      reviewedBy: auth.uid,
+      reviewNote: note,
+      updatedAt: FieldValue.serverTimestamp()
+    });
+    tx.set(db.collection('approvalAudit').doc(), {
+      action: decision === 'approve' ? 'member_join_approved' : 'member_join_rejected',
+      module: 'member_registration', targetUid: uid, actorUid: auth.uid,
+      note, createdAt: FieldValue.serverTimestamp()
+    });
+  });
+
+  return {
+    ok: true,
+    status: decision === 'approve' ? 'approved' : 'rejected',
+    message: decision === 'approve' ? 'Đã duyệt và khởi tạo hồ sơ thành viên XNC.' : 'Đã từ chối yêu cầu.'
+  };
+});
+
+// ============================================================
+// XNC MARKETPLACE — PHASE 1
+// Shared product catalog, seller proposals, approval and Coin checkout.
+// Payment-provider integration and mission redemption are intentionally
+// deferred to later phases. Privileged writes use Firebase Admin SDK.
+// ============================================================
+
+const SHOP_CATEGORIES = new Set(["coin", "mission", "game", "tool", "api"]);
+const SHOP_STATUSES = new Set(["pending", "active", "rejected", "paused"]);
+
+async function requireActiveShopMember(auth) {
+  const p = await profile(auth.uid);
+  const role = String(p.role || p.membership?.role || "").toLowerCase();
+  const status = String(p.status || p.membership?.status || "").toLowerCase();
+  if (!["approved", "normal"].includes(status) ||
+      !["member", "contributor", "creator", "ceo", "admin", "founder"].includes(role)) {
+    throw new HttpsError("permission-denied", "Tài khoản chưa được duyệt làm thành viên XNC.");
+  }
+  return p;
+}
+
+async function requireShopSeller(auth) {
+  const p = await profile(auth.uid);
+  const role = String(p.role || p.membership?.role || "").toLowerCase();
+  const status = String(p.status || p.membership?.status || "").toLowerCase();
+  const isPrivileged = auth.token.email === ADMIN_EMAIL ||
+    (["ceo", "admin", "founder"].includes(role) && ["approved", "normal"].includes(status));
+  const sellerEnabled = p.shopSellerEnabled === true ||
+    p.membership?.shopSellerEnabled === true;
+  if (!isPrivileged && !(sellerEnabled && ["approved", "normal"].includes(status))) {
+    throw new HttpsError("permission-denied", "Tài khoản chưa được cấp quyền bán hàng XNC.");
+  }
+  return { profile: p, role, isPrivileged };
+}
+
+function normalizeRedemptionOptions(input, proposedPrice) {
+  const list = Array.isArray(input) ? input.slice(0, 6) : [];
+  const out = [];
+  for (const item of list) {
+    const type = cleanString(item?.type, 24).toLowerCase();
+    if (type === "coin") {
+      const amount = Number(item.amount ?? proposedPrice);
+      if (!Number.isSafeInteger(amount) || amount < 1) {
+        throw new HttpsError("invalid-argument", "Giá Coin phải là số nguyên dương.");
+      }
+      out.push({ type: "coin", currency: "COIN", amount });
+    } else if (type === "contribution") {
+      const amount = Number(item.amount);
+      if (!Number.isSafeInteger(amount) || amount < 1 || amount > 10000000) {
+        throw new HttpsError("invalid-argument", "Giá CP phải là số nguyên dương hợp lệ.");
+      }
+      out.push({ type: "contribution", currency: "CP", amount, enabled: true });
+    } else if (type === "mission") {
+      // Phase 1 records the intended method only. Redemption is enabled
+      // after the Mission completion service is connected in Phase 2.
+      const missionId = cleanString(item.missionId, 120);
+      const requiredCompletions = Number(item.requiredCompletions || 1);
+      if (!missionId || !Number.isInteger(requiredCompletions) || requiredCompletions < 1) {
+        throw new HttpsError("invalid-argument", "Cấu hình đổi nhiệm vụ không hợp lệ.");
+      }
+      out.push({ type: "mission", missionId, requiredCompletions, enabled: false });
+    } else if (["voucher", "payment"].includes(type)) {
+      // Voucher/payment remain disabled until their secure backend is delivered.
+      out.push({ type, enabled: false });
+    }
+  }
+  if (!out.some(x => x.type === "coin")) {
+    out.unshift({ type: "coin", currency: "COIN", amount: proposedPrice });
+  }
+  return out;
+}
+
+exports.createShopProposal = onCall({ region: REGION }, async request => {
+  const auth = requireAuth(request);
+  const { isPrivileged } = await requireShopSeller(auth);
+  const data = request.data || {};
+  const name = cleanString(data.name, 120);
+  const category = cleanString(data.category || "coin", 24).toLowerCase();
+  const description = cleanString(data.description, 1200);
+  const imageUrl = cleanString(data.imageUrl, 1200);
+  const proposedPrice = Number(data.proposedPrice);
+  const proposedStock = Number(data.proposedStock);
+  if (!name || !SHOP_CATEGORIES.has(category)) {
+    throw new HttpsError("invalid-argument", "Tên hoặc gian hàng không hợp lệ.");
+  }
+  if (!Number.isSafeInteger(proposedPrice) || proposedPrice < 1 ||
+      !Number.isSafeInteger(proposedStock) || proposedStock < 0) {
+    throw new HttpsError("invalid-argument", "Giá và tồn kho phải là số nguyên hợp lệ.");
+  }
+  if (imageUrl && !/^https:\/\/\S+$/i.test(imageUrl)) {
+    throw new HttpsError("invalid-argument", "Ảnh sản phẩm phải dùng HTTPS URL.");
+  }
+  const redemptionOptions = normalizeRedemptionOptions(data.redemptionOptions, proposedPrice);
+  const ref = await db.collection("shopProductProposals").add({
+    name, category, description, imageUrl, proposedPrice, proposedStock,
+    redemptionOptions,
+    ownerUid: auth.uid,
+    ownerEmail: auth.token.email || "",
+    sellerType: isPrivileged ? "official" : "community",
+    status: "pending",
+    createdAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp()
+  });
+  await db.collection("shopAuditLogs").add({
+    action: "proposal_created", proposalId: ref.id, actorUid: auth.uid,
+    category, createdAt: FieldValue.serverTimestamp()
+  });
+  return { ok: true, proposalId: ref.id, message: "Đã gửi đề xuất để Admin duyệt." };
+});
+
+exports.reviewShopProposal = onCall({ region: REGION }, async request => {
+  const auth = await requireAdmin(request);
+  const proposalId = cleanString(request.data?.proposalId, 150);
+  const decision = cleanString(request.data?.decision, 24);
+  const note = cleanString(request.data?.note, 500);
+  if (!proposalId || !["approve", "reject"].includes(decision)) {
+    throw new HttpsError("invalid-argument", "Yêu cầu duyệt không hợp lệ.");
+  }
+  const proposalRef = db.doc(`shopProductProposals/${proposalId}`);
+  let createdProductId = null;
+  await db.runTransaction(async tx => {
+    const snap = await tx.get(proposalRef);
+    if (!snap.exists) throw new HttpsError("not-found", "Không tìm thấy đề xuất.");
+    const p = snap.data();
+    if (p.status !== "pending") throw new HttpsError("failed-precondition", "Đề xuất đã được xử lý.");
+    if (p.ownerUid === auth.uid) throw new HttpsError("permission-denied", "Không thể tự duyệt đề xuất của mình.");
+    if (decision === "approve") {
+      const productRef = db.collection("shopProducts").doc();
+      createdProductId = productRef.id;
+      tx.set(productRef, {
+        name: p.name, category: SHOP_CATEGORIES.has(p.category) ? p.category : "coin",
+        description: p.description || "", imageUrl: p.imageUrl || "",
+        price: p.proposedPrice, stock: p.proposedStock,
+        redemptionOptions: Array.isArray(p.redemptionOptions) ? p.redemptionOptions : [{type:"coin",currency:"COIN",amount:p.proposedPrice}],
+        sellerUid: p.ownerUid, sellerEmail: p.ownerEmail || "",
+        status: "active", published: true,
+        createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+        approvedBy: auth.uid, sourceProposalId: proposalId
+      });
+      tx.update(proposalRef, {
+        status: "approved", reviewedBy: auth.uid, reviewNote: note,
+        productId: productRef.id, reviewedAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp()
+      });
+    } else {
+      tx.update(proposalRef, {
+        status: "rejected", reviewedBy: auth.uid, reviewNote: note,
+        reviewedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp()
+      });
+    }
+    const auditRef = db.collection("shopAuditLogs").doc();
+    tx.set(auditRef, {
+      action: decision === "approve" ? "proposal_approved" : "proposal_rejected",
+      proposalId, productId: createdProductId, actorUid: auth.uid,
+      createdAt: FieldValue.serverTimestamp()
+    });
+  });
+  return { ok: true, productId: createdProductId, message: decision === "approve" ? "Đã duyệt và mở bán sản phẩm." : "Đã từ chối đề xuất." };
+});
+
+exports.purchaseShopProduct = onCall({ region: REGION }, async request => {
+  const auth = requireAuth(request);
+  await requireActiveShopMember(auth);
+  const productId = cleanString(request.data?.productId, 150);
+  const quantity = Number(request.data?.quantity || 1);
+  const idempotencyKey = cleanString(request.data?.idempotencyKey, 120);
+  if (!productId || !Number.isInteger(quantity) || quantity < 1 || quantity > 20) {
+    throw new HttpsError("invalid-argument", "Sản phẩm hoặc số lượng không hợp lệ.");
+  }
+  if (!idempotencyKey || !/^[A-Za-z0-9_-]{12,120}$/.test(idempotencyKey)) {
+    throw new HttpsError("invalid-argument", "Thiếu mã giao dịch an toàn. Hãy tải lại trang và thử lại.");
+  }
+  const pRef = db.doc(`memberRequests/${auth.uid}`);
+  const productRef = db.doc(`shopProducts/${productId}`);
+  const orderRef = db.collection("shopOrders").doc(idempotencyKey);
+  const ledgerRef = db.collection("shopTransactions").doc(`shop_${idempotencyKey}`);
+  let result = null;
+  await db.runTransaction(async tx => {
+    const [profileSnap, productSnap, existingOrder] = await Promise.all([
+      tx.get(pRef), tx.get(productRef), tx.get(orderRef)
+    ]);
+    if (existingOrder.exists) {
+      const old = existingOrder.data();
+      if (old.buyerUid !== auth.uid) throw new HttpsError("already-exists", "Mã giao dịch đã được sử dụng.");
+      result = { orderId: orderRef.id, message: "Đơn hàng này đã được ghi nhận trước đó." };
+      return;
+    }
+    if (!profileSnap.exists) throw new HttpsError("failed-precondition", "Không tìm thấy hồ sơ thành viên.");
+    if (!productSnap.exists) throw new HttpsError("not-found", "Không tìm thấy sản phẩm.");
+    const profileData = profileSnap.data();
+    const product = productSnap.data();
+    if (product.status !== "active" || product.published !== true) throw new HttpsError("failed-precondition", "Sản phẩm chưa mở bán.");
+    if (product.sellerUid === auth.uid) throw new HttpsError("failed-precondition", "Bạn không thể tự mua sản phẩm của mình.");
+    const unitPrice = Number(product.price);
+    const stock = Number(product.stock);
+    if (!Number.isSafeInteger(unitPrice) || unitPrice < 1 || !Number.isInteger(stock) || stock < quantity) {
+      throw new HttpsError("failed-precondition", "Giá hoặc tồn kho không hợp lệ / không đủ hàng.");
+    }
+    const total = unitPrice * quantity;
+    const balance = Number(profileData.coin || 0);
+    if (!Number.isSafeInteger(balance) || balance < total) throw new HttpsError("failed-precondition", "Bạn không đủ Coin.");
+    tx.update(pRef, { coin: balance - total });
+    tx.update(productRef, { stock: stock - quantity, updatedAt: FieldValue.serverTimestamp() });
+    tx.set(orderRef, {
+      buyerUid: auth.uid, buyerEmail: auth.token.email || "",
+      sellerUid: product.sellerUid || null,
+      productId, productName: product.name || "Sản phẩm",
+      quantity, unitPrice, totalCoin: total,
+      paymentMethod: "coin", status: "paid",
+      createdAt: FieldValue.serverTimestamp()
+    });
+    tx.set(ledgerRef, {
+      uid: auth.uid, type: "shop_purchase", direction: "debit",
+      amount: total, currency: "COIN", productId, orderId: orderRef.id,
+      createdAt: FieldValue.serverTimestamp()
+    });
+    result = { orderId: orderRef.id, totalCoin: total, message: "Mua hàng thành công." };
+  });
+  return { ok: true, ...result };
+});
+
+
+// ============================================================
+// XNC PHASE 3 — MISSION COMPLETION & CONTRIBUTION POINTS
+// A member submits evidence; Admin/Founder reviews; rewards are
+// granted exactly once inside a Firestore transaction.
+// ============================================================
+const MISSION_REWARD_LIMITS = { xp: 5000, cp: 5000, coin: 1000000 };
+async function requireMissionMember(auth) {
+  const p = await profile(auth.uid);
+  const role = String(p.role || p.membership?.role || "").toLowerCase();
+  const status = String(p.status || p.membership?.status || "").toLowerCase();
+  if (!["approved", "normal"].includes(status) ||
+      !["member", "contributor", "creator", "ceo", "admin", "founder"].includes(role)) {
+    throw new HttpsError("permission-denied", "Tài khoản chưa đủ điều kiện tham gia nhiệm vụ.");
+  }
+  return p;
+}
+exports.submitMissionCompletion = onCall({ region: REGION }, async request => {
+  const auth = requireAuth(request);
+  await requireMissionMember(auth);
+  const missionId = cleanString(request.data?.missionId, 120);
+  const missionTitle = cleanString(request.data?.missionTitle, 180);
+  const evidenceUrl = cleanString(request.data?.evidenceUrl, 1200);
+  const note = cleanString(request.data?.note, 1200);
+  if (!missionId || !missionTitle || !evidenceUrl ||
+      !/^https:\/\/\S+$/i.test(evidenceUrl)) {
+    throw new HttpsError("invalid-argument", "Cần mã nhiệm vụ, tên nhiệm vụ và liên kết minh chứng HTTPS.");
+  }
+  const ref = await db.collection("missionSubmissions").add({
+    missionId, missionTitle, evidenceUrl, note,
+    uid: auth.uid, email: auth.token.email || "",
+    status: "pending", createdAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp()
+  });
+  return { ok: true, submissionId: ref.id, status: "pending" };
+});
+exports.reviewMissionCompletion = onCall({ region: REGION }, async request => {
+  const auth = await requireAdmin(request);
+  const submissionId = cleanString(request.data?.submissionId, 150);
+  const decision = cleanString(request.data?.decision, 20);
+  const note = cleanString(request.data?.note, 500);
+  if (!submissionId || !["approve", "reject"].includes(decision)) {
+    throw new HttpsError("invalid-argument", "Quyết định duyệt không hợp lệ.");
+  }
+  const ref = db.doc(`missionSubmissions/${submissionId}`);
+  let reward = null;
+  await db.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new HttpsError("not-found", "Không tìm thấy bài nộp.");
+    const item = snap.data();
+    if (item.status !== "pending") throw new HttpsError("failed-precondition", "Bài nộp đã được xử lý.");
+    if (item.uid === auth.uid) throw new HttpsError("permission-denied", "Không thể tự duyệt bài của mình.");
+    const memberRef = db.doc(`memberRequests/${item.uid}`);
+    const memberSnap = await tx.get(memberRef);
+    if (!memberSnap.exists) throw new HttpsError("not-found", "Không tìm thấy hồ sơ thành viên.");
+    if (decision === "reject") {
+      tx.update(ref, { status: "rejected", reviewNote: note, reviewedBy: auth.uid,
+        reviewedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+      return;
+    }
+    const rewards = request.data?.rewards || {};
+    const xp = Number(rewards.xp || 0), cp = Number(rewards.cp || 0), coin = Number(rewards.coin || 0);
+    // Reward values are configured on the mission submission only by trusted admin tools.
+    if (![xp, cp, coin].every(Number.isSafeInteger) ||
+        xp < 0 || cp < 0 || coin < 0 ||
+        xp > MISSION_REWARD_LIMITS.xp || cp > MISSION_REWARD_LIMITS.cp ||
+        coin > MISSION_REWARD_LIMITS.coin) {
+      throw new HttpsError("failed-precondition", "Mức thưởng chưa được cấu hình hợp lệ. Admin cần cấu hình phần thưởng trước khi duyệt.");
+    }
+    const m = memberSnap.data();
+    const nextXp = Number(m.xp || 0) + xp;
+    const nextCp = Number(m.contributionPoints ?? m.cp ?? 0) + cp;
+    const nextCoin = Number(m.coin || 0) + coin;
+    if (![nextXp, nextCp, nextCoin].every(Number.isSafeInteger)) {
+      throw new HttpsError("failed-precondition", "Số dư thành viên không hợp lệ.");
+    }
+    tx.update(memberRef, { xp: nextXp, contributionPoints: nextCp, coin: nextCoin,
+      updatedAt: FieldValue.serverTimestamp() });
+    tx.update(ref, { status: "approved", reviewNote: note, reviewedBy: auth.uid,
+      rewardsGranted: { xp, cp, coin }, reviewedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp() });
+    const ledgerRef = db.collection("contributionTransactions").doc(`mission_${submissionId}`);
+    tx.create(ledgerRef, { uid: item.uid, amount: cp, type: "mission_reward",
+      sourceId: submissionId, missionId: item.missionId, createdAt: FieldValue.serverTimestamp() });
+    if (xp > 0) tx.create(db.collection("xpTransactions").doc(`mission_${submissionId}`),
+      { uid: item.uid, amount: xp, type: "mission_reward", sourceId: submissionId,
+        createdAt: FieldValue.serverTimestamp() });
+    if (coin > 0) tx.create(db.collection("shopTransactions").doc(`mission_${submissionId}`),
+      { uid: item.uid, amount: coin, currency: "COIN", direction: "credit",
+        type: "mission_reward", sourceId: submissionId, createdAt: FieldValue.serverTimestamp() });
+    reward = { xp, cp, coin };
+  });
+  return { ok: true, decision, reward };
+});
+
+// ============================================================
+// XNC PHASE 4 — CONTRIBUTION POINT REDEMPTION
+// Products must be active and carry an enabled contribution redemption option.
+// ============================================================
+exports.redeemShopProductWithCP = onCall({ region: REGION }, async request => {
+  const auth = requireAuth(request);
+  await requireMissionMember(auth);
+  const productId = cleanString(request.data?.productId, 150);
+  const idempotencyKey = cleanString(request.data?.idempotencyKey, 120);
+  const quantity = Number(request.data?.quantity || 1);
+  if (!productId || !/^[A-Za-z0-9_-]{12,120}$/.test(idempotencyKey) ||
+      !Number.isInteger(quantity) || quantity < 1 || quantity > 10) {
+    throw new HttpsError("invalid-argument", "Thông tin đổi thưởng không hợp lệ.");
+  }
+  const memberRef = db.doc(`memberRequests/${auth.uid}`);
+  const productRef = db.doc(`shopProducts/${productId}`);
+  const orderRef = db.collection("shopOrders").doc(`cp_${idempotencyKey}`);
+  const ledgerRef = db.collection("contributionTransactions").doc(`redeem_${idempotencyKey}`);
+  let result;
+  await db.runTransaction(async tx => {
+    const [ms, ps, old] = await Promise.all([tx.get(memberRef), tx.get(productRef), tx.get(orderRef)]);
+    if (old.exists) {
+      if (old.data().buyerUid !== auth.uid) throw new HttpsError("already-exists", "Mã giao dịch đã được sử dụng.");
+      result = { orderId: orderRef.id, message: "Yêu cầu đổi thưởng đã được ghi nhận trước đó." };
+      return;
+    }
+    if (!ms.exists || !ps.exists) throw new HttpsError("not-found", "Không tìm thấy thành viên hoặc phần thưởng.");
+    const member = ms.data(), product = ps.data();
+    if (product.status !== "active" || product.published !== true) throw new HttpsError("failed-precondition", "Phần thưởng chưa được mở.");
+    const option = (Array.isArray(product.redemptionOptions) ? product.redemptionOptions : [])
+      .find(x => x.type === "contribution" && x.enabled !== false);
+    const unit = Number(option?.amount);
+    const stock = Number(product.stock || 0);
+    if (!Number.isSafeInteger(unit) || unit < 1 || !Number.isInteger(stock) || stock < quantity) {
+      throw new HttpsError("failed-precondition", "Phần thưởng chưa cấu hình giá CP hoặc không đủ tồn kho.");
+    }
+    const total = unit * quantity;
+    const balance = Number(member.contributionPoints ?? member.cp ?? 0);
+    if (!Number.isSafeInteger(balance) || balance < total) throw new HttpsError("failed-precondition", "Bạn không đủ Điểm Cống Hiến.");
+    tx.update(memberRef, { contributionPoints: balance - total, updatedAt: FieldValue.serverTimestamp() });
+    tx.update(productRef, { stock: stock - quantity, updatedAt: FieldValue.serverTimestamp() });
+    tx.create(orderRef, { buyerUid: auth.uid, sellerUid: product.sellerUid || null,
+      productId, productName: product.name || "Phần thưởng", quantity,
+      unitPrice: unit, totalContributionPoints: total, paymentMethod: "contribution",
+      status: "requested", createdAt: FieldValue.serverTimestamp() });
+    tx.create(ledgerRef, { uid: auth.uid, amount: -total, type: "shop_redemption",
+      sourceId: orderRef.id, productId, createdAt: FieldValue.serverTimestamp() });
+    result = { orderId: orderRef.id, totalContributionPoints: total, message: "Đã gửi yêu cầu đổi thưởng bằng CP." };
+  });
+  return { ok: true, ...result };
+});
+
+
+// ============================================================
+// XNC MEMBER INVENTORY — purchase an Admin-published Tool with CP.
+// Tool is read from toolRegistry; no duplicate shopProducts record.
+// ============================================================
+exports.purchaseRegistryToolWithCP = onCall({ region: REGION }, async request => {
+  const auth = requireAuth(request);
+  const member = await requireMissionMember(auth);
+  const toolId = cleanString(request.data?.toolId, 150);
+  const idempotencyKey = cleanString(request.data?.idempotencyKey, 120);
+  if (!toolId || !/^[A-Za-z0-9_-]{12,120}$/.test(idempotencyKey)) {
+    throw new HttpsError("invalid-argument", "Thông tin mua Tool không hợp lệ.");
+  }
+  const memberRef = db.doc(`memberRequests/${auth.uid}`);
+  const toolRef = db.doc(`toolRegistry/${toolId}`);
+  const invRef = db.doc(`memberInventory/${auth.uid}/tools/${toolId}`);
+  const orderRef = db.doc(`shopOrders/toolcp_${idempotencyKey}`);
+  const ledgerRef = db.doc(`contributionTransactions/toolcp_${idempotencyKey}`);
+  let response;
+  await db.runTransaction(async tx => {
+    const [ms, ts, oldOrder, owned] = await Promise.all([
+      tx.get(memberRef), tx.get(toolRef), tx.get(orderRef), tx.get(invRef)
+    ]);
+    if (oldOrder.exists) {
+      if (oldOrder.data().buyerUid !== auth.uid) throw new HttpsError("already-exists", "Mã giao dịch đã được sử dụng.");
+      response = { orderId: orderRef.id, alreadyProcessed: true };
+      return;
+    }
+    if (!ms.exists || !ts.exists) throw new HttpsError("not-found", "Không tìm thấy hồ sơ hoặc Tool.");
+    const tool = ts.data();
+    if (tool.status !== "active" || tool.published !== true || tool.shopEnabled !== true) {
+      throw new HttpsError("failed-precondition", "Tool chưa được Admin mở bán.");
+    }
+    const now = Date.now();
+    if (owned.exists) {
+      const previous = owned.data();
+      const previousExpiry = previous.expiresAt?.toMillis
+        ? previous.expiresAt.toMillis()
+        : (previous.expiresAt ? new Date(previous.expiresAt).getTime() : null);
+      const previousIsActive = previous.durationType === "permanent" ||
+        (!previousExpiry || previousExpiry > now) && previous.status === "active";
+      if (previousIsActive) throw new HttpsError("already-exists", "Bạn đang sở hữu Tool này.");
+    }
+    const price = Number(tool.shopCpPrice || 0);
+    if (!Number.isSafeInteger(price) || price < 1) throw new HttpsError("failed-precondition", "Tool chưa có giá CP hợp lệ.");
+    const balance = Number(ms.data().contributionPoints ?? ms.data().cp ?? 0);
+    if (!Number.isSafeInteger(balance) || balance < price) throw new HttpsError("failed-precondition", "Bạn không đủ CP.");
+    const durationType = ["permanent", "30d", "90d", "365d", "quota"].includes(tool.shopDurationType)
+      ? tool.shopDurationType : "permanent";
+    const durationDays = { "30d": 30, "90d": 90, "365d": 365 };
+    const expiresAt = durationDays[durationType]
+      ? new Date(now + durationDays[durationType] * 24 * 60 * 60 * 1000) : null;
+    const quota = Number(tool.shopQuota || 0);
+    if (durationType === "quota" && (!Number.isSafeInteger(quota) || quota < 1)) {
+      throw new HttpsError("failed-precondition", "Tool đang chọn gói theo lượt nhưng chưa cấu hình số lượt hợp lệ.");
+    }
+    const purchasedUsers = Array.isArray(tool.purchasedUsers) ? tool.purchasedUsers : [];
+    const nextPurchasedUsers = purchasedUsers.filter(x =>
+      (typeof x === "string" ? x : x?.uid) !== auth.uid
+    );
+    nextPurchasedUsers.push({ uid: auth.uid, expiresAt, durationType, purchasedAt: new Date(now) });
+    tx.update(memberRef, { contributionPoints: balance - price, updatedAt: FieldValue.serverTimestamp() });
+    // Do not modify role-wide access or the Admin-managed allowedUsers list.
+    // Purchased access is represented by a UID-specific entitlement.
+    tx.update(toolRef, { purchasedUsers: nextPurchasedUsers, updatedAt: FieldValue.serverTimestamp() });
+    const inventoryData = { uid: auth.uid, itemId: toolId, itemType: "tool",
+      title: tool.title || "XNC Tool", icon: tool.icon || "🧰",
+      url: tool.url || tool.path || "", description: tool.description || "",
+      acquiredVia: "cp_shop", priceCP: price, status: "active",
+      durationType, usageLimit: durationType === "quota" ? quota : null,
+      remainingUses: durationType === "quota" ? quota : null,
+      acquiredAt: FieldValue.serverTimestamp(), expiresAt,
+      transactionId: orderRef.id };
+    if (owned.exists) tx.set(invRef, inventoryData);
+    else tx.create(invRef, inventoryData);
+    tx.create(orderRef, { buyerUid: auth.uid, sellerUid: "xnc_admin",
+      productId: toolId, productName: tool.title || "XNC Tool",
+      quantity: 1, totalContributionPoints: price, paymentMethod: "contribution",
+      itemType: "tool_registry", status: "completed",
+      createdAt: FieldValue.serverTimestamp() });
+    tx.create(ledgerRef, { uid: auth.uid, amount: -price, type: "tool_purchase",
+      sourceId: orderRef.id, toolId, createdAt: FieldValue.serverTimestamp() });
+    response = { orderId: orderRef.id, toolId, message: "Đã đổi Tool thành công. Tool đã được thêm vào Tool của tôi." };
+  });
+  return { ok: true, ...response };
+});
+
+
+// ADMIN READ-ONLY: personnel analytics MVP. Values are read as stored; no scoring formulas are inferred.
+exports.getPersonnelAnalytics = onCall({ region: REGION, timeoutSeconds: 120 }, async request => {
+  await requireAdmin(request);
+  const [memberSnap, eventSnap] = await Promise.all([
+    db.collection('memberRequests').where('status', '==', 'approved').limit(500).get(),
+    db.collection('memberBehaviorEvents').limit(5000).get()
+  ]);
+  const eventCounts = new Map();
+  const expiredCounts = new Map();
+  const eventTypeCounts = {};
+  let expiredUnfinished = 0;
+  for (const doc of eventSnap.docs) {
+    const e = doc.data() || {};
+    const uid = cleanString(e.uid, 128);
+    if (uid) eventCounts.set(uid, (eventCounts.get(uid) || 0) + 1);
+    const type = cleanString(e.eventType || e.type || 'unknown', 80);
+    eventTypeCounts[type] = (eventTypeCounts[type] || 0) + 1;
+    if (type === 'task_expired_unfinished') {
+      expiredUnfinished++;
+      if (uid) expiredCounts.set(uid, (expiredCounts.get(uid) || 0) + 1);
+    }
+  }
+  const members = memberSnap.docs.map(doc => {
+    const m = doc.data() || {};
+    const stats = m.stats || {};
+    const metrics = m.metrics || {};
+    const times = m.times || {};
+    const traits = m.traits || {};
+    const n = v => Number.isFinite(Number(v)) ? Number(v) : 0;
+    return {
+      uid: doc.id, displayName: cleanString(m.displayName || m.nickname || m.name || 'Chưa có tên'),
+      email: cleanString(m.email, 254), idm: cleanString(m.idm || m.joinCode || m.joincode, 80),
+      role: cleanString(m.role || m.membership?.role || 'member', 40).toLowerCase(),
+      xp: n(m.xp ?? stats.xp), level: n(m.level ?? stats.level), coin: n(m.coin ?? stats.coin),
+      cp: n(m.contributionPoints ?? m.cp ?? stats.contributionPoints ?? stats.cp),
+      PIStar: n(metrics.PIStar ?? m.PIStar), PI: n(metrics.PI ?? m.PI), FI: n(metrics.FI ?? m.FI),
+      TTFI: n(times.TTFI ?? times.TTF ?? m.TTFI), GV: n(times.GV ?? m.GV), CS: n(times.CS ?? m.CS),
+      traits: {
+        competitiveness: n(traits.competitiveness), creativity: n(traits.creativity),
+        perfectionism: n(traits.perfectionism), playfulness: n(traits.playfulness),
+        selfImprovement: n(traits.selfImprovement), sociability: n(traits.sociability)
+      }, eventCount: eventCounts.get(doc.id) || 0,
+      expiredUnfinishedCount: expiredCounts.get(doc.id) || 0
+    };
+  });
+  const totalCp = members.reduce((sum, m) => sum + m.cp, 0);
+  return { generatedAt: new Date().toISOString(), memberCount: members.length,
+    eventCount: eventSnap.size, totalCp, expiredUnfinishedCount: expiredUnfinished,
+    eventTypeCounts, members };
+});
+
+// ADMIN READ-ONLY: audience snapshot. Filters are applied in the Admin UI, never mutate member records.
+exports.getAudienceSegments = onCall({ region: REGION, timeoutSeconds: 120 }, async request => {
+  await requireAdmin(request);
+  const [membersSnap, requestsSnap] = await Promise.all([
+    db.collection('memberRequests').limit(1000).get(),
+    db.collection('memberJoinRequests').limit(500).get()
+  ]);
+  const byUid = new Map();
+  for (const doc of membersSnap.docs) {
+    const m = doc.data() || {};
+    byUid.set(doc.id, { uid: doc.id, displayName: cleanString(m.displayName || m.nickname || m.name || 'Chưa có tên'),
+      email: cleanString(m.email, 254), role: cleanString(m.role || m.membership?.role || 'guest', 40).toLowerCase(),
+      rank: cleanString(m.rank || m.membership?.rank, 40), status: cleanString(m.status || m.membership?.status || 'unknown', 40).toLowerCase(),
+      idm: cleanString(m.idm || m.joinCode || m.joincode, 80), createdAt: m.createdAt || m.joinedAt || null,
+      campaignTags: Array.isArray(m.campaignTags) ? m.campaignTags : [],
+      audienceCampaignTags: Array.isArray(m.audience?.campaignTags) ? m.audience.campaignTags : [],
+      campaignHistory: Array.isArray(m.campaignHistory) ? m.campaignHistory : (m.campaignHistory && typeof m.campaignHistory === 'object' ? Object.values(m.campaignHistory) : []) });
+  }
+  for (const doc of requestsSnap.docs) {
+    const r = doc.data() || {};
+    const uid = cleanString(r.uid || r.userId || doc.id, 128);
+    if (!uid) continue;
+    const old = byUid.get(uid) || { uid, displayName: cleanString(r.displayName || r.name || 'Chưa có tên'),
+      email: cleanString(r.email, 254), role: 'guest', rank: '', status: 'unknown', idm: '', createdAt: r.createdAt || null,
+      campaignTags: [], audienceCampaignTags: [], campaignHistory: [] };
+    const requestStatus = cleanString(r.status || 'pending', 40).toLowerCase();
+    if (['pending', 'submitted', 'under_review'].includes(requestStatus)) old.status = 'pending';
+    else if (old.status === 'unknown' && ['rejected'].includes(requestStatus)) old.status = 'rejected';
+    if (!old.email && r.email) old.email = cleanString(r.email, 254);
+    if (old.displayName === 'Chưa có tên' && (r.displayName || r.name)) old.displayName = cleanString(r.displayName || r.name);
+    byUid.set(uid, old);
+  }
+  const rows = [...byUid.values()].map(m => {
+    const role = m.role;
+    const rank = m.rank.toLowerCase();
+    let group = 'guest';
+    if (['admin', 'founder'].includes(role)) group = 'admin';
+    else if (role === 'creator' || rank === 'creator') group = 'creator';
+    else if (role === 'contributor' || rank === 'contributor') group = 'contributor';
+    else if (['member', 'ceo'].includes(role)) group = 'member';
+    const raw = m.status;
+    let status = ['approved', 'normal', 'active'].includes(raw) ? 'active'
+      : raw === 'pending' ? 'pending' : raw === 'rejected' ? 'rejected'
+      : ['inactive', 'disabled', 'blocked'].includes(raw) ? 'inactive' : 'unknown';
+    return { ...m, group, status, campaignTags: [...new Set([...(m.campaignTags || []), ...(m.audienceCampaignTags || []), ...(m.campaignHistory || []).map(x => typeof x === 'string' ? x : x?.tag || x?.campaignId).filter(Boolean)])] };
+  });
+  return { generatedAt: new Date().toISOString(), total: rows.length, rows };
+});
+
+
+// ============================================================
+// XNC DAILY ATTENDANCE — 7-DAY REWARD CYCLE
+// Admin configures each day's XP / Coin / CP reward.
+// All check-in writes and reward ledgers are idempotent.
+// Vietnam calendar (Asia/Ho_Chi_Minh) is authoritative.
+// ============================================================
+const ATTENDANCE_SETTINGS_DOC = db.doc('systemSettings/attendance');
+const ATTENDANCE_TIME_ZONE = 'Asia/Ho_Chi_Minh';
+const ATTENDANCE_REWARD_LIMITS = { xp: 5000, coin: 1000000, cp: 5000 };
+
+function vietnamDateKey(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: ATTENDANCE_TIME_ZONE,
+    year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function dateKeyUtcOrdinal(key) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(key || ''));
+  if (!match) return NaN;
+  return Math.floor(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) / 86400000);
+}
+
+function attendanceDayFor(lastDateKey, todayKey, previousDay) {
+  if (!lastDateKey) return 1;
+  const gap = dateKeyUtcOrdinal(todayKey) - dateKeyUtcOrdinal(lastDateKey);
+  if (gap === 1) return previousDay >= 1 && previousDay < 7 ? previousDay + 1 : 1;
+  if (gap === 0) return previousDay;
+  return 1;
+}
+
+function normalizeAttendanceRewards(input) {
+  if (!Array.isArray(input) || input.length !== 7) {
+    throw new HttpsError('invalid-argument', 'Cần cấu hình phần thưởng cho đủ 7 ngày.');
+  }
+  return input.map((item, index) => {
+    // Backward compatibility: the previous schema was { xp, coin, cp }.
+    const mode = item?.mode === 'random' ? 'random' : 'manual';
+    const amount = (value, key) => {
+      const n = Number(value ?? 0);
+      if (!Number.isSafeInteger(n) || n < 0 || n > ATTENDANCE_REWARD_LIMITS[key]) {
+        throw new HttpsError('invalid-argument', `Giá trị ${key.toUpperCase()} ngày ${index + 1} không hợp lệ.`);
+      }
+      return n;
+    };
+    const cleanGift = gift => {
+      if (!gift || (!cleanString(gift.id, 100) && !cleanString(gift.name, 120))) return null;
+      const id = cleanString(gift.id, 100);
+      const name = cleanString(gift.name, 120);
+      if (!name) throw new HttpsError('invalid-argument', `Quà ngày ${index + 1} cần có tên.`);
+      return { id: id || `attendance-gift-${index + 1}`, name };
+    };
+    if (mode === 'manual') {
+      const reward = {
+        xp: amount(item?.xp, 'xp'),
+        coin: amount(item?.coin, 'coin'),
+        cp: amount(item?.cp, 'cp'),
+        gift: cleanGift(item?.gift)
+      };
+      if (!(reward.xp || reward.coin || reward.cp || reward.gift)) {
+        throw new HttpsError('invalid-argument', `Ngày ${index + 1} cần ít nhất một phần thưởng.`);
+      }
+      return { mode, ...reward };
+    }
+    const random = item?.random || {};
+    const ranges = {};
+    for (const key of ['xp', 'coin', 'cp']) {
+      const min = amount(random?.[key]?.min, key);
+      const max = amount(random?.[key]?.max, key);
+      if (max < min) throw new HttpsError('invalid-argument', `Khoảng ${key.toUpperCase()} ngày ${index + 1} không hợp lệ.`);
+      if (max > 0) ranges[key] = { min, max };
+    }
+    const giftPool = Array.isArray(random.giftPool) ? random.giftPool.map(cleanGift).filter(Boolean).slice(0, 30) : [];
+    if (!Object.keys(ranges).length && !giftPool.length) {
+      throw new HttpsError('invalid-argument', `Ngày ${index + 1} ở chế độ ngẫu nhiên cần ít nhất một khoảng điểm hoặc quà.`);
+    }
+    return { mode, random: { ...ranges, giftPool } };
+  });
+}
+
+function resolveAttendanceReward(dayConfig) {
+  if (!dayConfig || dayConfig.mode !== 'random') {
+    return {
+      xp: Number(dayConfig?.xp || 0), coin: Number(dayConfig?.coin || 0),
+      cp: Number(dayConfig?.cp || 0), gift: dayConfig?.gift || null, mode: 'manual'
+    };
+  }
+  const random = dayConfig.random || {};
+  const choices = [];
+  for (const key of ['xp', 'coin', 'cp']) if (random[key] && Number(random[key].max) > 0) choices.push({ type: key });
+  (random.giftPool || []).forEach(gift => choices.push({ type: 'gift', gift }));
+  if (!choices.length) throw new HttpsError('failed-precondition', 'Ngày điểm danh chưa có phần thưởng ngẫu nhiên hợp lệ.');
+  const choice = choices[randomInt(choices.length)];
+  const reward = { xp: 0, coin: 0, cp: 0, gift: null, mode: 'random' };
+  if (choice.type === 'gift') reward.gift = choice.gift;
+  else {
+    const range = random[choice.type];
+    reward[choice.type] = range.min === range.max ? range.min : randomInt(range.min, range.max + 1);
+  }
+  return reward;
+}
+
+function attendanceSettingsPayload(data = {}) {
+  let rewards;
+  try {
+    rewards = Array.isArray(data.rewards) && data.rewards.length === 7
+      ? normalizeAttendanceRewards(data.rewards)
+      : Array.from({ length: 7 }, () => ({ mode: 'manual', xp: 0, coin: 0, cp: 0, gift: null }));
+  } catch (_) {
+    rewards = Array.from({ length: 7 }, () => ({ mode: 'manual', xp: 0, coin: 0, cp: 0, gift: null }));
+  }
+  return {
+    enabled: data.enabled === true,
+    cycleLength: 7,
+    rewards,
+    updatedAt: data.updatedAt?.toDate?.()?.toISOString?.() || null,
+    updatedBy: data.updatedBy || null
+  };
+}
+
+// Admin: read current 7-day attendance reward configuration.
+exports.getAttendanceSettings = onCall({ region: REGION }, async request => {
+  await requireAdmin(request);
+  const snap = await ATTENDANCE_SETTINGS_DOC.get();
+  return {
+    configured: snap.exists && snap.data()?.enabled === true &&
+      Array.isArray(snap.data()?.rewards) && snap.data().rewards.length === 7,
+    settings: attendanceSettingsPayload(snap.exists ? snap.data() : {})
+  };
+});
+
+// Admin: save the reward schedule. No member balances are changed here.
+exports.saveAttendanceSettings = onCall({ region: REGION }, async request => {
+  const auth = await requireAdmin(request);
+  const rewards = normalizeAttendanceRewards(request.data?.rewards);
+  const enabled = request.data?.enabled === true;
+  await ATTENDANCE_SETTINGS_DOC.set({
+    enabled,
+    cycleLength: 7,
+    rewards,
+    updatedBy: auth.uid,
+    updatedAt: FieldValue.serverTimestamp()
+  }, { merge: true });
+  await db.collection('approvalAudit').add({
+    action: 'attendance_settings_updated',
+    actorUid: auth.uid,
+    enabled,
+    rewards,
+    createdAt: FieldValue.serverTimestamp()
+  });
+  return { ok: true, settings: { enabled, cycleLength: 7, rewards } };
+});
+
+// Member: get own attendance state and today's reward preview.
+exports.getMyAttendanceStatus = onCall({ region: REGION }, async request => {
+  const auth = requireAuth(request);
+  await requireMissionMember(auth);
+  const todayKey = vietnamDateKey();
+  const [memberSnap, settingsSnap] = await Promise.all([
+    db.doc(`memberRequests/${auth.uid}`).get(),
+    ATTENDANCE_SETTINGS_DOC.get()
+  ]);
+  if (!memberSnap.exists) throw new HttpsError('not-found', 'Không tìm thấy hồ sơ thành viên.');
+  const settings = attendanceSettingsPayload(settingsSnap.exists ? settingsSnap.data() : {});
+  const member = memberSnap.data() || {};
+  const lastDateKey = cleanString(member.attendance?.lastDateKey, 10);
+  const lastDay = Number(member.attendance?.lastDay || 0);
+  const alreadyCheckedIn = lastDateKey === todayKey;
+  const nextDay = alreadyCheckedIn ? lastDay : attendanceDayFor(lastDateKey, todayKey, lastDay);
+  return {
+    today: todayKey,
+    enabled: settings.enabled,
+    configured: settings.rewards.some(x => x.mode === 'random' ? (Object.keys(x.random || {}).length > 0) : (x.xp > 0 || x.coin > 0 || x.cp > 0 || !!x.gift)),
+    alreadyCheckedIn,
+    cycleDay: alreadyCheckedIn ? lastDay : nextDay,
+    currentStreak: alreadyCheckedIn ? lastDay : (lastDateKey && dateKeyUtcOrdinal(todayKey) - dateKeyUtcOrdinal(lastDateKey) === 1 ? lastDay : 0),
+    reward: (() => { const d = settings.rewards[Math.max(0, Math.min(6, (alreadyCheckedIn ? lastDay : nextDay) - 1))] || {}; return d.mode === 'random' ? { xp: 0, coin: 0, cp: 0, mode: 'random', gift: null } : { xp: d.xp || 0, coin: d.coin || 0, cp: d.cp || 0, gift: d.gift || null, mode: 'manual' }; })(),
+    rewardMode: settings.rewards[Math.max(0, Math.min(6, (alreadyCheckedIn ? lastDay : nextDay) - 1))]?.mode || 'manual',
+    lastCheckInDate: lastDateKey || null
+  };
+});
+
+// Member: atomically record one check-in per Vietnam calendar day and grant rewards once.
+exports.checkInDaily = onCall({ region: REGION }, async request => {
+  const auth = requireAuth(request);
+  await requireMissionMember(auth);
+  const todayKey = vietnamDateKey();
+  const memberRef = db.doc(`memberRequests/${auth.uid}`);
+  const recordRef = db.doc(`attendanceRecords/${auth.uid}_${todayKey}`);
+  const settingsRef = ATTENDANCE_SETTINGS_DOC;
+  let response = null;
+
+  await db.runTransaction(async tx => {
+    const [memberSnap, recordSnap, settingsSnap] = await Promise.all([
+      tx.get(memberRef), tx.get(recordRef), tx.get(settingsRef)
+    ]);
+    if (!memberSnap.exists) throw new HttpsError('not-found', 'Không tìm thấy hồ sơ thành viên.');
+    if (recordSnap.exists) {
+      const old = recordSnap.data();
+      response = {
+        ok: true, alreadyCheckedIn: true, date: todayKey,
+        cycleDay: Number(old.cycleDay || 0),
+        reward: old.reward || { xp: 0, coin: 0, cp: 0 },
+        message: 'Bạn đã điểm danh hôm nay rồi.'
+      };
+      return;
+    }
+    const settings = settingsSnap.exists ? settingsSnap.data() : {};
+    if (settings.enabled !== true || !Array.isArray(settings.rewards) || settings.rewards.length !== 7) {
+      throw new HttpsError('failed-precondition', 'Điểm danh chưa được Admin bật hoặc chưa cấu hình đủ 7 ngày.');
+    }
+    const rewards = normalizeAttendanceRewards(settings.rewards);
+    const member = memberSnap.data() || {};
+    const lastDateKey = cleanString(member.attendance?.lastDateKey, 10);
+    const lastDay = Number(member.attendance?.lastDay || 0);
+    const cycleDay = attendanceDayFor(lastDateKey, todayKey, lastDay);
+    const reward = resolveAttendanceReward(rewards[cycleDay - 1]);
+    const xp = Number(member.xp ?? member.stats?.xp ?? 0);
+    const coin = Number(member.coin ?? member.stats?.coin ?? 0);
+    const cp = Number(member.contributionPoints ?? member.cp ?? member.stats?.contributionPoints ?? member.stats?.cp ?? 0);
+    const nextXp = xp + reward.xp;
+    const nextCoin = coin + reward.coin;
+    const nextCp = cp + reward.cp;
+    if (![xp, coin, cp, nextXp, nextCoin, nextCp].every(Number.isSafeInteger) ||
+        [xp, coin, cp].some(v => v < 0)) {
+      throw new HttpsError('failed-precondition', 'Số dư XP, Coin hoặc CP trong hồ sơ không hợp lệ.');
+    }
+    const now = FieldValue.serverTimestamp();
+    tx.update(memberRef, {
+      xp: nextXp,
+      coin: nextCoin,
+      contributionPoints: nextCp,
+      'stats.xp': nextXp,
+      'stats.coin': nextCoin,
+      'stats.contributionPoints': nextCp,
+      attendance: {
+        lastDateKey: todayKey,
+        lastDay: cycleDay,
+        currentStreak: cycleDay,
+        lastCheckInAt: now
+      },
+      updatedAt: now
+    });
+    tx.create(recordRef, {
+      uid: auth.uid,
+      dateKey: todayKey,
+      timeZone: ATTENDANCE_TIME_ZONE,
+      cycleDay,
+      reward,
+      status: 'completed',
+      createdAt: now
+    });
+    if (reward.gift) {
+      const giftRef = db.doc(`attendanceGiftGrants/${auth.uid}_${todayKey}`);
+      tx.create(giftRef, {
+        uid: auth.uid, dateKey: todayKey, cycleDay,
+        giftId: reward.gift.id, giftName: reward.gift.name,
+        source: 'daily_attendance', sourceId: recordRef.id,
+        status: 'pending_fulfillment', createdAt: now
+      });
+    }
+    if (reward.xp > 0) tx.create(db.doc(`xpTransactions/attendance_${auth.uid}_${todayKey}`), {
+      uid: auth.uid, amount: reward.xp, type: 'daily_attendance',
+      sourceId: recordRef.id, createdAt: now
+    });
+    if (reward.coin > 0) tx.create(db.doc(`shopTransactions/attendance_${auth.uid}_${todayKey}`), {
+      uid: auth.uid, amount: reward.coin, currency: 'COIN', direction: 'credit',
+      type: 'daily_attendance', sourceId: recordRef.id, createdAt: now
+    });
+    if (reward.cp > 0) tx.create(db.doc(`contributionTransactions/attendance_${auth.uid}_${todayKey}`), {
+      uid: auth.uid, amount: reward.cp, type: 'daily_attendance',
+      sourceId: recordRef.id, createdAt: now
+    });
+    tx.create(db.collection('memberBehaviorEvents').doc(), {
+      uid: auth.uid, eventType: 'attendance_checkin',
+      dateKey: todayKey, cycleDay, createdAt: now
+    });
+    response = {
+      ok: true, alreadyCheckedIn: false, date: todayKey, cycleDay, reward,
+      balances: { xp: nextXp, coin: nextCoin, cp: nextCp },
+      message: `Điểm danh ngày ${cycleDay}/7 thành công.`
+    };
+  });
+  return response;
+});
+
+// XNC Next — centralized account administration.
+// Bootstrap administrator is restricted to the project owner's verified email.
+const { getAuth } = require('firebase-admin/auth');
+const XNC_BOOTSTRAP_ADMIN_EMAIL = 'sane.htth@gmail.com';
+const XNC_ACCOUNT_ROLES = new Set(['guest', 'member', 'contributor', 'creator', 'ceo', 'admin', 'founder']);
+const XNC_ACCOUNT_STATUSES = new Set(['none', 'pending', 'approved', 'rejected', 'blocked']);
+
+function accountStatusForRole(role) {
+  return role === 'guest' ? 'none' : 'approved';
+}
+
+async function requireXncAccountAdmin(request) {
+  const auth = requireAuth(request);
+  const email = String(auth.token.email || '').toLowerCase();
+  if (!(email === XNC_BOOTSTRAP_ADMIN_EMAIL && auth.token.email_verified === true) && auth.token.xncAdmin !== true) {
+    throw new HttpsError('permission-denied', 'Chỉ Admin/Founder được quản lý tài khoản.');
+  }
+  return auth;
+}
+
+function normalizeAccountRole(value) {
+  const role = String(value || '').trim().toLowerCase();
+  if (!XNC_ACCOUNT_ROLES.has(role)) throw new HttpsError('invalid-argument', `Vai trò không hợp lệ: ${role}`);
+  return role;
+}
+
+exports.listXncAccounts = onCall({ region: REGION, timeoutSeconds: 120 }, async request => {
+  await requireXncAccountAdmin(request);
+  const authUsers = [];
+  let pageToken;
+  do {
+    const page = await getAuth().listUsers(1000, pageToken);
+    authUsers.push(...page.users);
+    pageToken = page.pageToken;
+  } while (pageToken && authUsers.length < 5000);
+
+  const [memberSnap, usersSnap, legacySnap] = await Promise.all([
+    db.collection('memberRequests').get(),
+    db.collection('users').get(),
+    db.collection('người dùng').get()
+  ]);
+  const memberMap = new Map(memberSnap.docs.map(d => [d.id, d.data()]));
+  const usersMap = new Map(usersSnap.docs.map(d => [d.id, d.data()]));
+  const legacyMap = new Map(legacySnap.docs.map(d => [d.id, d.data()]));
+
+  return {
+    totalAuthUsers: authUsers.length,
+    accounts: authUsers.map(user => {
+      const profile = memberMap.get(user.uid) || usersMap.get(user.uid) || legacyMap.get(user.uid) || {};
+      const role = String(profile.role || profile.membership?.role || (user.email?.toLowerCase() === XNC_BOOTSTRAP_ADMIN_EMAIL ? 'admin' : 'guest')).toLowerCase();
+      const status = String(profile.status || profile.membership?.status || (role === 'guest' ? 'none' : 'approved')).toLowerCase();
+      return {
+        uid: user.uid,
+        email: user.email || '',
+        displayName: user.displayName || profile.displayName || profile.name || '',
+        photoURL: user.photoURL || profile.photoURL || '',
+        disabled: user.disabled,
+        creationTime: user.metadata.creationTime || '',
+        lastSignInTime: user.metadata.lastSignInTime || '',
+        role,
+        status,
+        hasMemberRequest: memberMap.has(user.uid),
+        profileSource: memberMap.has(user.uid) ? 'memberRequests' : usersMap.has(user.uid) ? 'users' : legacyMap.has(user.uid) ? 'người dùng' : 'none'
+      };
+    }).sort((a, b) => a.email.localeCompare(b.email))
+  };
+});
+
+exports.initializeXncAccountProfiles = onCall({ region: REGION, timeoutSeconds: 120 }, async request => {
+  const actor = await requireXncAccountAdmin(request);
+  const entries = Array.isArray(request.data?.accounts) ? request.data.accounts : [];
+  if (!entries.length || entries.length > 200) throw new HttpsError('invalid-argument', 'Danh sách khởi tạo phải có từ 1 đến 200 tài khoản.');
+  const authUsers = new Map();
+  for (const entry of entries) {
+    const uid = cleanString(entry?.uid, 128);
+    if (!uid) throw new HttpsError('invalid-argument', 'Thiếu UID tài khoản.');
+    const user = await getAuth().getUser(uid).catch(() => null);
+    if (!user) throw new HttpsError('not-found', `Không tìm thấy tài khoản UID ${uid}.`);
+    authUsers.set(uid, user);
+  }
+  const batch = db.batch();
+  const results = [];
+  for (const entry of entries) {
+    const uid = cleanString(entry.uid, 128);
+    const user = authUsers.get(uid);
+    let role = normalizeAccountRole(entry.role);
+    if (String(user.email || '').toLowerCase() === XNC_BOOTSTRAP_ADMIN_EMAIL) role = 'admin';
+    const status = accountStatusForRole(role);
+    const ref = db.collection('memberRequests').doc(uid);
+    const existing = await ref.get();
+    if (existing.exists) {
+      results.push({ uid, email: user.email || '', action: 'kept_existing', role: existing.data().role || role });
+      continue;
+    }
+    batch.set(ref, {
+      uid,
+      email: user.email || '',
+      displayName: user.displayName || '',
+      photoURL: user.photoURL || '',
+      role,
+      status,
+      createdAt: FieldValue.serverTimestamp(),
+      createdBy: { uid: actor.uid, email: actor.token.email || '' },
+      source: 'xnc_admin_initialization',
+      xp: 0,
+      level: 1,
+      coin: 0,
+      contributionPoints: 0,
+      permissions: {},
+      metrics: { fi: 0, pi: 0, piStar: 0 },
+      traits: {}
+    }, { merge: false });
+    const existingClaims = user.customClaims || {};
+    await getAuth().setCustomUserClaims(uid, {
+      ...existingClaims,
+      xncRole: role,
+      xncAdmin: ['admin', 'founder'].includes(role) && status === 'approved'
+    });
+    results.push({ uid, email: user.email || '', action: 'created', role });
+  }
+  await batch.commit();
+  await db.collection('accountAuditLogs').add({
+    action: 'initialize_account_profiles', actorUid: actor.uid, actorEmail: actor.token.email || '',
+    createdCount: results.filter(x => x.action === 'created').length,
+    keptCount: results.filter(x => x.action === 'kept_existing').length,
+    results, createdAt: FieldValue.serverTimestamp()
+  });
+  return { success: true, created: results.filter(x => x.action === 'created').length, kept: results.filter(x => x.action === 'kept_existing').length, results };
+});
+
+exports.updateXncAccountRole = onCall({ region: REGION }, async request => {
+  const actor = await requireXncAccountAdmin(request);
+  const uid = cleanString(request.data?.uid, 128);
+  if (!uid) throw new HttpsError('invalid-argument', 'Thiếu UID tài khoản.');
+  const user = await getAuth().getUser(uid).catch(() => null);
+  if (!user) throw new HttpsError('not-found', 'Không tìm thấy tài khoản Authentication.');
+  const role = normalizeAccountRole(request.data?.role);
+  if (String(user.email || '').toLowerCase() === XNC_BOOTSTRAP_ADMIN_EMAIL && role !== 'admin') {
+    throw new HttpsError('failed-precondition', 'Không thể hạ quyền tài khoản Admin gốc.');
+  }
+  if (uid === actor.uid && !['admin', 'founder'].includes(role)) {
+    throw new HttpsError('failed-precondition', 'Không thể tự hạ quyền quản trị của chính mình.');
+  }
+  const status = String(request.data?.status || accountStatusForRole(role)).toLowerCase();
+  if (!XNC_ACCOUNT_STATUSES.has(status)) throw new HttpsError('invalid-argument', 'Trạng thái tài khoản không hợp lệ.');
+  await db.collection('memberRequests').doc(uid).set({
+    uid, email: user.email || '', displayName: user.displayName || '', photoURL: user.photoURL || '',
+    role, status, updatedAt: FieldValue.serverTimestamp(),
+    updatedBy: { uid: actor.uid, email: actor.token.email || '' }
+  }, { merge: true });
+  const existingUser = await getAuth().getUser(uid);
+  const existingClaims = existingUser.customClaims || {};
+  await getAuth().setCustomUserClaims(uid, {
+    ...existingClaims,
+    xncRole: role,
+    xncAdmin: ['admin', 'founder'].includes(role) && status === 'approved'
+  });
+  await db.collection('accountAuditLogs').add({
+    action: 'update_account_role', targetUid: uid, targetEmail: user.email || '', role, status,
+    actorUid: actor.uid, actorEmail: actor.token.email || '', createdAt: FieldValue.serverTimestamp()
+  });
+  return { success: true, uid, email: user.email || '', role, status };
+});

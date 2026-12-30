@@ -15,9 +15,10 @@
         <span class="brand-mark">X</span>
         <span><strong>XNC</strong><small>NEXT</small></span>
       </a>
-      <nav class="main-nav" role="tablist" aria-label="Khu vực chính">
-        <button class="nav-item active" id="experience-tab" role="tab" aria-selected="true" aria-controls="experience-area" data-area="experience">Experience</button>
-        <button class="nav-item" id="creation-tab" role="tab" aria-selected="false" aria-controls="creation-area" data-area="creation" tabindex="-1">Creation</button>
+      <nav class="main-nav" aria-label="Khu vực chính">
+        <button class="nav-item active" data-area="experience">Experience</button>
+        <button class="nav-item" data-area="creation">Creation</button>
+        <button class="nav-item hidden" id="admin-nav" data-area="admin">Admin</button>
       </nav>
       <div class="account-area">
         <span id="connection-state" class="connection"><i></i> Đang khởi tạo</span>
@@ -53,7 +54,7 @@
         <div class="session-meta"><span id="auth-status" class="status-pill">Chờ kết nối</span><span id="profile-status" class="muted">Hồ sơ: chưa đọc</span></div>
       </section>
 
-      <section class="area-section" id="experience-area" role="tabpanel" aria-labelledby="experience-tab" tabindex="0">
+      <section class="area-section" id="experience-area">
         <div class="section-heading"><div><span class="section-kicker">01 / COMMUNITY</span><h2>XNC Experience</h2><p>Không gian dành cho thành viên và cộng đồng.</p></div><span class="area-index">01</span></div>
         <div class="module-grid">
           <article class="module-card experience-card"><span class="module-icon">✦</span><h3>Member Space</h3><p>Hồ sơ, cấp độ và hoạt động thành viên.</p><span class="module-state">Foundation · Đang xây dựng</span></article>
@@ -63,7 +64,7 @@
         </div>
       </section>
 
-      <section class="area-section creation-section" id="creation-area" role="tabpanel" aria-labelledby="creation-tab" tabindex="0" hidden>
+      <section class="area-section creation-section" id="creation-area">
         <div class="section-heading"><div><span class="section-kicker">02 / PRODUCTION</span><h2>XNC Creation</h2><p>Không gian sáng tạo và sản xuất nội dung theo quyền được cấp.</p></div><span class="area-index">02</span></div>
         <div class="module-grid">
           <article class="module-card creation-card"><span class="module-icon">✧</span><h3>Character & Story Lab</h3><p>Nhân vật, kịch bản và Story DNA.</p><span class="module-state">Planned</span></article>
@@ -71,6 +72,17 @@
           <article class="module-card creation-card"><span class="module-icon">◫</span><h3>Image & Video Studio</h3><p>Đọc, chỉnh sửa và sản xuất media.</p><span class="module-state">Planned</span></article>
           <article class="module-card creation-card"><span class="module-icon">◉</span><h3>Animation & CPD</h3><p>2D, 3D, motion comic và Construction Prompt Director.</p><span class="module-state">Planned</span></article>
         </div>
+      </section>
+
+      <section class="admin-panel hidden" id="admin-area" aria-labelledby="admin-title">
+        <div class="section-heading"><div><span class="section-kicker">03 / GOVERNANCE</span><h2 id="admin-title">XNC Admin · Quản lý tài khoản</h2><p>Quản lý tập trung hồ sơ, vai trò và trạng thái tài khoản trên cùng một hệ thống.</p></div><span class="area-index">03</span></div>
+        <div class="admin-toolbar">
+          <div><strong id="admin-count">Chưa tải danh sách</strong><p id="admin-note">Danh sách được lấy từ Firebase Authentication và đối chiếu với memberRequests, users.</p></div>
+          <div class="admin-actions"><button id="refresh-accounts" class="button button-outline">Làm mới danh sách</button><button id="initialize-accounts" class="button button-primary">Khởi tạo hồ sơ còn thiếu</button></div>
+        </div>
+        <div class="admin-help">Quy tắc khởi tạo mặc định: sane.htth@gmail.com → admin; test@gmail.com → guest; các tài khoản còn lại chưa có hồ sơ → member. Hồ sơ đã có trong memberRequests sẽ được giữ nguyên.</div>
+        <div class="account-table-wrap"><table class="account-table"><thead><tr><th>Tài khoản</th><th>Nguồn hồ sơ</th><th>Vai trò</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody id="account-table-body"><tr><td colspan="5" class="table-empty">Nhấn “Làm mới danh sách” để tải tài khoản.</td></tr></tbody></table></div>
+        <p id="admin-result" class="profile-message" aria-live="polite">Chức năng quản trị chỉ hoạt động với tài khoản Admin đã được xác thực ở máy chủ.</p>
       </section>
 
       <section class="profile-panel">
@@ -87,7 +99,7 @@
       </section>
     </main>
 
-    <footer><span>© Xóm Ngàn Chuyện · XNC Next v0.1</span><span>Foundation build · Firebase read-only</span></footer>
+    <footer><span>© Xóm Ngàn Chuyện · XNC Next v0.1</span><span>Foundation + Account Admin · Firebase</span></footer>
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script type="module" src="./src/main.js"></script>

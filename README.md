@@ -10,7 +10,9 @@ A clean-slate foundation for Xóm Ngàn Chuyện. The legacy website source and 
 - Explicit Realtime Database URL from the Firebase Console screenshot.
 - Read-only Firestore profile lookup by authenticated UID.
 - Profile lookup checks `người dùng/{uid}` first, then `users/{uid}` as a compatibility fallback.
-- No automatic profile creation, migration, update, or write.
+- Centralized Admin area for account listing, safe initialization of missing `memberRequests` profiles, role/status changes, and audit logging.
+- Admin callable authorization uses a verified bootstrap email or server-issued Firebase custom claims.
+- Existing profile documents are preserved during initialization; legacy `users` and `người dùng` records are read for compatibility.
 
 ## Run locally
 
@@ -28,13 +30,17 @@ Or deploy the repository as a static site through Netlify. GitHub Pages can also
 2. Authentication users are reused; this project does not create a second identity system.
 3. Firestore and RTDB are the existing services in the same Firebase project.
 4. This build does not write to Firestore or RTDB.
-5. The currently observed Firestore Rules screenshot permits any authenticated user to read and write all documents. Do not use that broad rule as the final production policy. Before adding writes or exposing member data, design and test least-privilege rules in Firebase Emulator / a safe test environment.
-6. Do not deploy replacement Firestore Rules from this repository yet. Existing legacy applications may still depend on current collections and permissions.
+5. The currently observed Firestore Rules screenshot permits any authenticated user to read and write all documents. This remains a production security blocker. The Admin callable functions use server-side authorization, but they do not fix broad client Firestore access. Design and test least-privilege rules in Firebase Emulator / a safe test environment before production use.
+6. `firebase deploy --only functions` deploys the existing callable functions plus the new account-admin functions; it does not replace Firestore Rules. Do not deploy replacement Rules blindly because legacy pages may depend on existing access patterns.
 7. Firebase web config is client-side configuration, not a Firebase Admin service-account credential. Never place service-account private keys in this repository.
 
 ## Profile collection note
 
 The Firebase Console screenshot shows a collection named `người dùng`. The uploaded starter source also contained code referencing `users`. This foundation checks both collection names for the signed-in user's UID and reports which one was found. It never creates a missing document.
+
+## Account administration
+
+See [docs/ACCOUNT-ADMIN.md](docs/ACCOUNT-ADMIN.md) for the Admin workflow, role defaults, deployment steps, and security blocker.
 
 ## Planned next steps
 
