@@ -30,10 +30,27 @@ function escapeHTML(value) {
   return String(value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
 }
 function callable(name) { return httpsCallable(functions, name); }
+function setActiveArea(area) {
+  const allowedArea = area === "admin" && !isAdmin ? "experience" : area;
+  document.querySelectorAll("[data-tab-panel]").forEach(panel => {
+    panel.classList.toggle("hidden", panel.dataset.tabPanel !== allowedArea);
+  });
+  document.querySelectorAll(".nav-item").forEach(item => {
+    item.classList.toggle("active", item.dataset.area === allowedArea);
+    item.setAttribute("aria-selected", item.dataset.area === allowedArea ? "true" : "false");
+  });
+  document.querySelectorAll("[data-area]:not(.nav-item)").forEach(button => {
+    if (button.dataset.area === allowedArea) button.setAttribute("aria-pressed", "true");
+    else button.setAttribute("aria-pressed", "false");
+  });
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
 function showAdminAccess(enabled) {
   isAdmin = enabled;
   $("admin-nav").classList.toggle("hidden", !enabled);
-  $("admin-area").classList.toggle("hidden", !enabled);
+  if (!enabled && $("admin-area").dataset.tabPanel === "admin" && !$("admin-area").classList.contains("hidden")) {
+    setActiveArea("experience");
+  }
 }
 function showSignedOut() {
   showAdminAccess(false);
@@ -216,9 +233,9 @@ document.querySelectorAll("[data-area]").forEach(button => {
   button.addEventListener("click", () => {
     const area = button.dataset.area;
     if (area === "admin" && !isAdmin) return toast("Bạn không có quyền truy cập Admin.");
-    document.querySelectorAll(".nav-item").forEach(item => item.classList.toggle("active", item.dataset.area === area));
-    const target = area === "creation" ? $("creation-area") : area === "admin" ? $("admin-area") : $("experience-area");
-    target.scrollIntoView({ behavior: "smooth", block: "start" });
+    setActiveArea(area);
+    if (area === "admin" && isAdmin && !accountCache.length) loadAccounts();
   });
 });
+setActiveArea("experience");
 setConnection("Đang kết nối Firebase", "pending");
