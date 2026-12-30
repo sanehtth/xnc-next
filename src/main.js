@@ -98,13 +98,66 @@ onAuthStateChanged(auth, async (user) => {
   }
 });
 
+/*
+ * Experience and Creation are separate panels, not anchor destinations.
+ * Switching areas does not reload the page or touch Firebase session state.
+ */
+const AREA_STORAGE_KEY = "xnc-next-active-area";
+
+function setActiveArea(area, { persist = true } = {}) {
+  const selectedArea = area === "creation" ? "creation" : "experience";
+  const experienceActive = selectedArea === "experience";
+  const experiencePanel = $("experience-area");
+  const creationPanel = $("creation-area");
+
+  experiencePanel.hidden = !experienceActive;
+  creationPanel.hidden = experienceActive;
+
+  document.querySelectorAll(".nav-item").forEach(tab => {
+    const active = tab.dataset.area === selectedArea;
+    tab.classList.toggle("active", active);
+    tab.setAttribute("aria-selected", String(active));
+    tab.tabIndex = active ? 0 : -1;
+  });
+
+  if (persist) {
+    try { localStorage.setItem(AREA_STORAGE_KEY, selectedArea); }
+    catch (error) { console.warn("Could not save selected XNC area:", error); }
+  }
+}
+
 document.querySelectorAll("[data-area]").forEach(button => {
   button.addEventListener("click", () => {
-    const area = button.dataset.area;
-    document.querySelectorAll(".nav-item").forEach(item => item.classList.toggle("active", item.dataset.area === area));
-    const target = area === "creation" ? $("creation-area") : $("experience-area");
-    target.scrollIntoView({ behavior: "smooth", block: "start" });
+    setActiveArea(button.dataset.area);
+    if (!button.classList.contains("nav-item")) {
+      const panel = button.dataset.area === "creation" ? $("creation-area") : $("experience-area");
+      panel.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   });
 });
+
+const areaTabs = [...document.querySelectorAll(".nav-item")];
+areaTabs.forEach((tab, index) => {
+  tab.addEventListener("keydown", event => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    let nextIndex = index;
+    if (event.key === "ArrowRight") nextIndex = (index + 1) % areaTabs.length;
+    if (event.key === "ArrowLeft") nextIndex = (index - 1 + areaTabs.length) % areaTabs.length;
+    if (event.key === "Home") nextIndex = 0;
+    if (event.key === "End") nextIndex = areaTabs.length - 1;
+    areaTabs[nextIndex].focus();
+    setActiveArea(areaTabs[nextIndex].dataset.area);
+  });
+});
+
+let initialArea = "experience";
+try {
+  const savedArea = localStorage.getItem(AREA_STORAGE_KEY);
+  if (savedArea === "experience" || savedArea === "creation") initialArea = savedArea;
+} catch (error) {
+  console.warn("Could not restore selected XNC area:", error);
+}
+setActiveArea(initialArea, { persist: false });
 
 setConnection("Đang kết nối Firebase", "pending");

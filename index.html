@@ -15,9 +15,9 @@
         <span class="brand-mark">X</span>
         <span><strong>XNC</strong><small>NEXT</small></span>
       </a>
-      <nav class="main-nav" aria-label="Khu vực chính">
-        <button class="nav-item active" data-area="experience">Experience</button>
-        <button class="nav-item" data-area="creation">Creation</button>
+      <nav class="main-nav" role="tablist" aria-label="Khu vực chính">
+        <button class="nav-item active" id="experience-tab" role="tab" aria-selected="true" aria-controls="experience-area" data-area="experience">Experience</button>
+        <button class="nav-item" id="creation-tab" role="tab" aria-selected="false" aria-controls="creation-area" data-area="creation" tabindex="-1">Creation</button>
       </nav>
       <div class="account-area">
         <span id="connection-state" class="connection"><i></i> Đang khởi tạo</span>
@@ -53,7 +53,7 @@
         <div class="session-meta"><span id="auth-status" class="status-pill">Chờ kết nối</span><span id="profile-status" class="muted">Hồ sơ: chưa đọc</span></div>
       </section>
 
-      <section class="area-section" id="experience-area">
+      <section class="area-section" id="experience-area" role="tabpanel" aria-labelledby="experience-tab" tabindex="0">
         <div class="section-heading"><div><span class="section-kicker">01 / COMMUNITY</span><h2>XNC Experience</h2><p>Không gian dành cho thành viên và cộng đồng.</p></div><span class="area-index">01</span></div>
         <div class="module-grid">
           <article class="module-card experience-card"><span class="module-icon">✦</span><h3>Member Space</h3><p>Hồ sơ, cấp độ và hoạt động thành viên.</p><span class="module-state">Foundation · Đang xây dựng</span></article>
@@ -63,7 +63,7 @@
         </div>
       </section>
 
-      <section class="area-section creation-section" id="creation-area">
+      <section class="area-section creation-section" id="creation-area" role="tabpanel" aria-labelledby="creation-tab" tabindex="0" hidden>
         <div class="section-heading"><div><span class="section-kicker">02 / PRODUCTION</span><h2>XNC Creation</h2><p>Không gian sáng tạo và sản xuất nội dung theo quyền được cấp.</p></div><span class="area-index">02</span></div>
         <div class="module-grid">
           <article class="module-card creation-card"><span class="module-icon">✧</span><h3>Character & Story Lab</h3><p>Nhân vật, kịch bản và Story DNA.</p><span class="module-state">Planned</span></article>
