@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#10251d" />
+  <meta name="description" content="Xóm Ngàn Chuyện — Experience & Creation" />
+  <title>XNC Next</title>
+  <link rel="stylesheet" href="./src/styles/app.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#home" aria-label="XNC Next home">
+        <span class="brand-mark">X</span>
+        <span><strong>XNC</strong><small>NEXT</small></span>
+      </a>
+      <nav class="main-nav" aria-label="Khu vực chính">
+        <button class="nav-item active" data-area="experience">Experience</button>
+        <button class="nav-item" data-area="creation">Creation</button>
+      </nav>
+      <div class="account-area">
+        <span id="connection-state" class="connection"><i></i> Đang khởi tạo</span>
+        <button id="login-button" class="button button-primary">Đăng nhập Google</button>
+        <div id="account-chip" class="account-chip hidden">
+          <img id="user-avatar" alt="" />
+          <span id="user-label">Tài khoản</span>
+          <button id="logout-button" class="button button-quiet">Đăng xuất</button>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero" id="home">
+        <div class="hero-copy">
+          <span class="eyebrow">XÓM NGÀN CHUYỆN · NEXT GENERATION</span>
+          <h1>Một hệ sinh thái.<br><em>Hai không gian sáng tạo.</em></h1>
+          <p>XNC Next là nền tảng mới cho cộng đồng và hoạt động sáng tạo của Xóm Ngàn Chuyện. Phiên bản này đang ở giai đoạn Foundation.</p>
+          <div class="hero-actions">
+            <button class="button button-primary" data-area="experience">Khám phá Experience</button>
+            <button class="button button-outline" data-area="creation">Mở Creation</button>
+          </div>
+        </div>
+        <div class="hero-art" aria-hidden="true">
+          <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
+          <div class="orb orb-green"></div><div class="orb orb-gold"></div><div class="orb orb-violet"></div>
+          <div class="hero-core"><span>XNC</span><small>CREATE · CONNECT · GROW</small></div>
+        </div>
+      </section>
+
+      <section class="status-panel" aria-live="polite">
+        <div><span class="section-kicker">FIREBASE SESSION</span><h2 id="session-title">Chưa đăng nhập</h2><p id="session-description">Bạn có thể xem cấu trúc nền tảng. Đăng nhập để kiểm tra kết nối tài khoản Firebase hiện tại.</p></div>
+        <div class="session-meta"><span id="auth-status" class="status-pill">Chờ kết nối</span><span id="profile-status" class="muted">Hồ sơ: chưa đọc</span></div>
+      </section>
+
+      <section class="area-section" id="experience-area">
+        <div class="section-heading"><div><span class="section-kicker">01 / COMMUNITY</span><h2>XNC Experience</h2><p>Không gian dành cho thành viên và cộng đồng.</p></div><span class="area-index">01</span></div>
+        <div class="module-grid">
+          <article class="module-card experience-card"><span class="module-icon">✦</span><h3>Member Space</h3><p>Hồ sơ, cấp độ và hoạt động thành viên.</p><span class="module-state">Foundation · Đang xây dựng</span></article>
+          <article class="module-card experience-card"><span class="module-icon">◎</span><h3>Missions & Rewards</h3><p>Nhiệm vụ, XP, Level và Coin.</p><span class="module-state">Foundation · Đang xây dựng</span></article>
+          <article class="module-card experience-card"><span class="module-icon">◇</span><h3>Game & Community</h3><p>Trò chơi nhỏ và hoạt động cộng đồng.</p><span class="module-state">Foundation · Đang xây dựng</span></article>
+          <article class="module-card experience-card"><span class="module-icon">▤</span><h3>Shop & Wallet</h3><p>Vật phẩm, giao dịch và lịch sử ví.</p><span class="module-state">Foundation · Đang xây dựng</span></article>
+        </div>
+      </section>
+
+      <section class="area-section creation-section" id="creation-area">
+        <div class="section-heading"><div><span class="section-kicker">02 / PRODUCTION</span><h2>XNC Creation</h2><p>Không gian sáng tạo và sản xuất nội dung theo quyền được cấp.</p></div><span class="area-index">02</span></div>
+        <div class="module-grid">
+          <article class="module-card creation-card"><span class="module-icon">✧</span><h3>Character & Story Lab</h3><p>Nhân vật, kịch bản và Story DNA.</p><span class="module-state">Planned</span></article>
+          <article class="module-card creation-card"><span class="module-icon">▧</span><h3>Asset Manager</h3><p>Thư viện hình ảnh, âm thanh và dữ liệu.</p><span class="module-state">Planned</span></article>
+          <article class="module-card creation-card"><span class="module-icon">◫</span><h3>Image & Video Studio</h3><p>Đọc, chỉnh sửa và sản xuất media.</p><span class="module-state">Planned</span></article>
+          <article class="module-card creation-card"><span class="module-icon">◉</span><h3>Animation & CPD</h3><p>2D, 3D, motion comic và Construction Prompt Director.</p><span class="module-state">Planned</span></article>
+        </div>
+      </section>
+
+      <section class="profile-panel">
+        <div><span class="section-kicker">READ-ONLY PROFILE CHECK</span><h2>Thông tin tài khoản Firebase</h2><p>Phiên bản Foundation chỉ đọc hồ sơ; không tự tạo, cập nhật hoặc ghi đè dữ liệu.</p></div>
+        <dl class="profile-grid">
+          <div><dt>UID</dt><dd id="profile-uid">—</dd></div>
+          <div><dt>Email</dt><dd id="profile-email">—</dd></div>
+          <div><dt>Tên hiển thị</dt><dd id="profile-name">—</dd></div>
+          <div><dt>Nguồn hồ sơ</dt><dd id="profile-source">Chưa truy vấn</dd></div>
+          <div><dt>Role</dt><dd id="profile-role">Chưa xác định</dd></div>
+          <div><dt>Status</dt><dd id="profile-role-status">Chưa xác định</dd></div>
+        </dl>
+        <p id="profile-message" class="profile-message">Chưa thực hiện truy vấn hồ sơ.</p>
+      </section>
+    </main>
+
+    <footer><span>© Xóm Ngàn Chuyện · XNC Next v0.1</span><span>Foundation build · Firebase read-only</span></footer>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

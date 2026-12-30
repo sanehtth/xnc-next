@@ -1,0 +1,8 @@
+{
+  "name": "xnc-next",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "node -e \"console.log('XNC Next is a static ES-module app; no build step required.')\""
+  }
+}
