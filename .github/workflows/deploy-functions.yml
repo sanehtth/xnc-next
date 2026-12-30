@@ -40,4 +40,4 @@ jobs:
         run: npm install --prefix functions
 
       - name: Deploy Firebase Functions
-        run: firebase deploy --only functions --project xom1000chuyen --non-interactive
+        run: firebase deploy --only functions --project xomnganchuyen --non-interactive
