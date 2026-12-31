@@ -184,20 +184,23 @@ exports.autoApproveMemberRequests = onSchedule({ schedule: 'every 5 minutes', ti
 });
 
 // Audit approved member profiles and report missing IDM/template fields.
-const MEMBER_TEMPLATE_DEFAULTS = {
-  permissions: { wall_post: true, submit_content: false, publish_content: false, approve_member: false, view_reports: false, import_export: false, shop_transactions: false, view_creator: ['contributor','creator','ceo','admin','founder'].includes(role) },
-  stats: { coin: 100, level: 1, xp: 0, contributionPoints: 0 },
-  metrics: { FI: 0, PI: 0, PIStar: 0 },
-  traits: { competitiveness: 0, creativity: 0, perfectionism: 0, playfulness: 0, selfImprovement: 0, sociability: 0 },
-  times: { CS: 0, GV: 0, TTF: 0 }
-};
+function getMemberTemplateDefaults(roleValue = 'member') {
+  const role = String(roleValue || 'member').toLowerCase();
+  return {
+    permissions: { wall_post: true, submit_content: false, publish_content: false, approve_member: false, view_reports: false, import_export: false, shop_transactions: false, view_creator: ['contributor','creator','ceo','admin','founder'].includes(role) },
+    stats: { coin: 100, level: 1, xp: 0, contributionPoints: 0 },
+    metrics: { FI: 0, PI: 0, PIStar: 0 },
+    traits: { competitiveness: 0, creativity: 0, perfectionism: 0, playfulness: 0, selfImprovement: 0, sociability: 0 },
+    times: { CS: 0, GV: 0, TTF: 0 }
+  };
+}
 function isMissingMemberValue(value) {
   return value === undefined || value === null || value === '';
 }
 function getMissingMemberFields(data) {
   const missing = [];
   if (isMissingMemberValue(data.idm) && isMissingMemberValue(data.joinCode) && isMissingMemberValue(data.joincode)) missing.push('idm');
-  for (const [group, defaults] of Object.entries(MEMBER_TEMPLATE_DEFAULTS)) {
+  for (const [group, defaults] of Object.entries(getMemberTemplateDefaults(data.role))) {
     const current = data[group] && typeof data[group] === 'object' ? data[group] : {};
     for (const key of Object.keys(defaults)) if (isMissingMemberValue(current[key])) missing.push(`${group}.${key}`);
   }
@@ -373,7 +376,7 @@ exports.backfillApprovedMembers = onCall({ region: REGION, timeoutSeconds: 540, 
         };
         for (const [key, value] of Object.entries(numDefaults)) if (isMissingMemberValue(old[key])) patch[key] = value;
 
-        for (const [group, defaults] of Object.entries(MEMBER_TEMPLATE_DEFAULTS)) {
+        for (const [group, defaults] of Object.entries(getMemberTemplateDefaults(old.role))) {
           const current = old[group] && typeof old[group] === 'object' ? old[group] : {};
           for (const [key, value] of Object.entries(defaults)) if (isMissingMemberValue(current[key])) patch[`${group}.${key}`] = value;
         }
