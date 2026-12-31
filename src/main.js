@@ -62,7 +62,39 @@ function setupSocialSpace() {
       <p class="social-safety-note">Lời mời và quan hệ bạn bè được xử lý phía máy chủ. Không chia sẻ email hoặc thông tin riêng tư trong kết quả tìm kiếm.</p>`;
   }
   if (chatPanel) {
-    chatPanel.innerHTML = `<div class="social-panel-intro"><div><h3 id="social-chat-title">Tin nhắn riêng</h3><p>Chat sẽ được mở sau khi Friends MVP được kiểm tra và nghiệm thu.</p></div><span class="social-status">Giai đoạn tiếp theo</span></div><div class="social-empty"><span>✉</span><strong>Hộp thư XNC</strong><p>Chưa kích hoạt backend nhắn tin trong bản test này.</p></div>`;
+    chatPanel.innerHTML = `
+      <div class="social-panel-intro chat-panel-heading">
+        <div><h3 id="social-chat-title">Tin nhắn riêng</h3><p>Khu vực hội thoại cá nhân giữa những người đã kết bạn trên XNC.</p></div>
+        <span class="social-status chat-coming-status">Giao diện mới · Backend đang phát triển</span>
+      </div>
+      <div class="xnc-chat-shell">
+        <aside class="xnc-chat-sidebar" aria-label="Danh sách bạn bè">
+          <div class="xnc-chat-sidebar-head"><div><strong>Hội thoại</strong><small id="chat-contact-count">0 bạn bè</small></div><span class="chat-inbox-mark">✉</span></div>
+          <label class="chat-filter"><span>⌕</span><input id="chat-contact-filter" type="search" placeholder="Tìm bạn bè…" autocomplete="off"></label>
+          <div class="xnc-chat-contact-list" id="chat-contact-list"><div class="chat-list-empty">Danh sách bạn bè sẽ hiển thị tại đây.</div></div>
+          <div class="chat-sidebar-foot"><span class="chat-status-dot"></span> Kết nối tài khoản XNC</div>
+        </aside>
+        <section class="xnc-chat-conversation" aria-label="Khung hội thoại">
+          <header class="xnc-chat-topbar">
+            <div class="chat-current-person"><div class="chat-avatar-placeholder" id="chat-current-avatar">✦</div><div><strong id="chat-current-name">Chọn một người bạn</strong><small id="chat-current-idm">Để xem không gian hội thoại</small></div></div>
+            <span class="chat-private-label">♧ Riêng tư</span>
+          </header>
+          <div class="xnc-chat-thread" id="chat-thread" aria-live="polite">
+            <div class="chat-welcome">
+              <div class="chat-welcome-icon">✉</div>
+              <h4>Không gian trò chuyện của XNC</h4>
+              <p>Chọn một người bạn ở danh sách bên trái để mở hội thoại.</p>
+              <span class="chat-backend-note">Chức năng gửi và nhận tin nhắn sẽ được bật sau khi hoàn thiện Chat backend.</span>
+            </div>
+          </div>
+          <div class="xnc-chat-composer">
+            <button class="chat-attach-button" type="button" disabled aria-label="Đính kèm tệp">＋</button>
+            <input id="chat-message-input" type="text" placeholder="Tin nhắn sẽ khả dụng khi Chat được kích hoạt…" disabled aria-label="Nội dung tin nhắn">
+            <button class="chat-send-button" type="button" disabled>Gửi</button>
+          </div>
+          <div class="chat-composer-caption">Tin nhắn cá nhân · Chỉ dành cho bạn bè đã kết nối</div>
+        </section>
+      </div>`;
   }
   const show = tab => {
     space.querySelectorAll("[data-social-panel]").forEach(panel => panel.classList.toggle("hidden", panel.dataset.socialPanel !== tab));
@@ -98,11 +130,42 @@ function setupSocialSpace() {
       let action = "";
       if (type === "incoming") action = `<button class="button button-primary" data-friend-action="accept" data-id="${esc(item.requestId)}">Chấp nhận</button><button class="button button-outline" data-friend-action="reject" data-id="${esc(item.requestId)}">Từ chối</button>`;
       if (type === "outgoing") action = `<button class="button button-outline" data-friend-action="cancel" data-id="${esc(item.requestId)}">Thu hồi</button>`;
-      if (type === "friends") action = `<button class="button button-outline" data-friend-action="unfriend" data-uid="${esc(item.uid)}">Hủy kết bạn</button>`;
+      if (type === "friends") action = `<button class="button button-primary" data-friend-action="message" data-uid="${esc(item.uid)}">Nhắn tin</button><button class="button button-outline" data-friend-action="unfriend" data-uid="${esc(item.uid)}">Hủy kết bạn</button>`;
       if (type === "search") action = `<button class="button button-primary" data-friend-action="send" data-uid="${esc(item.uid)}">Kết bạn</button>`;
       return `<div class="friend-row">${label}<div class="friend-actions">${action}</div></div>`;
     }).join("");
   };
+  let chatFriends = [];
+  let selectedChatFriend = null;
+  const renderChatContacts = (friends, filter = "") => {
+    chatFriends = friends || [];
+    const host = $("chat-contact-list");
+    if (!host) return;
+    const q = filter.trim().toLocaleLowerCase("vi");
+    const visible = chatFriends.filter(friend => `${friend.displayName || ""} ${friend.idm || ""}`.toLocaleLowerCase("vi").includes(q));
+    $("chat-contact-count").textContent = `${chatFriends.length} bạn bè`;
+    if (!visible.length) {
+      host.innerHTML = `<div class="chat-list-empty">${chatFriends.length ? "Không tìm thấy bạn bè phù hợp." : "Bạn chưa có bạn bè. Hãy kết bạn trước để chuẩn bị trò chuyện."}</div>`;
+      return;
+    }
+    host.innerHTML = visible.map(friend => `<button class="xnc-chat-contact ${selectedChatFriend?.uid === friend.uid ? "active" : ""}" type="button" data-chat-contact="${esc(friend.uid)}"><span class="chat-contact-avatar">${esc((friend.displayName || "X").trim().slice(0,1).toUpperCase())}</span><span class="chat-contact-meta"><strong>${esc(friend.displayName)}</strong><small>${esc(friend.idm || "Thành viên XNC")}</small></span><span class="chat-contact-state" aria-hidden="true"></span></button>`).join("");
+  };
+  const selectChatFriend = uid => {
+    selectedChatFriend = chatFriends.find(friend => friend.uid === uid) || null;
+    renderChatContacts(chatFriends, $("chat-contact-filter")?.value || "");
+    $("chat-current-name").textContent = selectedChatFriend?.displayName || "Chọn một người bạn";
+    $("chat-current-idm").textContent = selectedChatFriend?.idm || "Để xem không gian hội thoại";
+    $("chat-current-avatar").textContent = selectedChatFriend ? (selectedChatFriend.displayName || "X").trim().slice(0,1).toUpperCase() : "✦";
+    $("chat-thread").innerHTML = selectedChatFriend
+      ? `<div class="chat-welcome"><div class="chat-welcome-icon">✧</div><h4>Hội thoại với ${esc(selectedChatFriend.displayName)}</h4><p>Đã chọn bạn bè. Lịch sử và gửi nhận tin nhắn sẽ xuất hiện khi Chat backend được kích hoạt.</p><span class="chat-backend-note">Chưa có tin nhắn nào được gửi hoặc lưu trong phiên bản này.</span></div>`
+      : `<div class="chat-welcome"><div class="chat-welcome-icon">✉</div><h4>Không gian trò chuyện của XNC</h4><p>Chọn một người bạn ở danh sách bên trái để mở hội thoại.</p><span class="chat-backend-note">Chức năng gửi và nhận tin nhắn sẽ được bật sau khi hoàn thiện Chat backend.</span></div>`;
+  };
+  $("chat-contact-list")?.addEventListener("click", event => {
+    const contact = event.target.closest("[data-chat-contact]");
+    if (contact) selectChatFriend(contact.dataset.chatContact);
+  });
+  $("chat-contact-filter")?.addEventListener("input", event => renderChatContacts(chatFriends, event.target.value));
+
   const refresh = async () => {
     if (!currentUser) { status.textContent = "Vui lòng đăng nhập"; return; }
     status.textContent = "Đang tải…";
@@ -114,6 +177,7 @@ function setupSocialSpace() {
       renderItems("friend-incoming-list", data.incoming, "incoming");
       renderItems("friend-outgoing-list", data.outgoing, "outgoing");
       renderItems("friend-list", data.friends, "friends");
+      renderChatContacts(data.friends);
       status.textContent = "Đã kết nối Friends";
     } catch (error) {
       status.textContent = "Chưa thể tải dữ liệu";
@@ -139,6 +203,11 @@ function setupSocialSpace() {
     button.disabled = true;
     try {
       const action = button.dataset.friendAction;
+      if (action === "message") {
+        show("chat");
+        selectChatFriend(button.dataset.uid);
+        return;
+      }
       if (action === "accept" || action === "reject") await runFriends({ action: "respond", requestId: button.dataset.id, decision: action });
       else if (action === "cancel") await runFriends({ action: "cancel", requestId: button.dataset.id });
       else if (action === "send") await runFriends({ action: "send", targetUid: button.dataset.uid });
