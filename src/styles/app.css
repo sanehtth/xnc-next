@@ -31,3 +31,8 @@
 .source-missing { color:#a66b13; font-size:.78rem; }
 .detail-loading { padding:16px; color:var(--muted,#77827a); }
 @media (max-width:640px) { .member-detail-heading { flex-direction:column; } }
+
+/* Selective profile audit */
+.audit-field-list { display:flex; flex-wrap:wrap; gap:5px; max-width:440px; }
+.audit-field-list code { font-size:.72rem; padding:3px 6px; border:1px solid var(--line,#405246); border-radius:6px; overflow-wrap:anywhere; }
+.profile-audit-check { width:18px; height:18px; accent-color:var(--accent,#9bd5a5); }

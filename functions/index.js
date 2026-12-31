@@ -233,6 +233,102 @@ exports.checkApprovedMembers = onCall({ region: REGION }, async request => {
 
 
 // IDM-only audit: an existing idm/joinCode/joincode is treated as already issued.
+// Field-level account audit: only report missing fields for the requested Firebase Auth UIDs.
+function collectMissingObjectFields(current, defaults, prefix) {
+  const missing = [];
+  const source = current && typeof current === 'object' ? current : {};
+  for (const [key, value] of Object.entries(defaults || {})) {
+    const path = prefix ? `${prefix}.${key}` : key;
+    const present = Object.prototype.hasOwnProperty.call(source, key) && source[key] !== undefined && source[key] !== null && source[key] !== '';
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      missing.push(...collectMissingObjectFields(source[key], value, path));
+    } else if (!present) missing.push(path);
+  }
+  return missing;
+}
+exports.auditSelectedXncAccountProfiles = onCall({ region: REGION, timeoutSeconds: 120 }, async request => {
+  await requireXncAccountAdmin(request);
+  const uids = [...new Set((Array.isArray(request.data?.uids) ? request.data.uids : []).map(v => cleanString(v, 128)).filter(Boolean))];
+  if (!uids.length || uids.length > 200) throw new HttpsError('invalid-argument', 'Chọn từ 1 đến 200 tài khoản để kiểm tra.');
+  const results = [];
+  for (const uid of uids) {
+    const user = await getAuth().getUser(uid).catch(() => null);
+    if (!user) { results.push({ uid, missingDocument: true, missingFields: ['authUser'] }); continue; }
+    const [memberSnap, userSnap] = await Promise.all([db.doc(`memberRequests/${uid}`).get(), db.doc(`users/${uid}`).get()]);
+    const member = memberSnap.exists ? memberSnap.data() : null;
+    const profile = userSnap.exists ? userSnap.data() : null;
+    const memberMissing = member ? getMissingMemberFields(member).filter(field => field !== 'idm' && !field.startsWith('approvedBy.')) : ['memberRequests document'];
+    const behaviorMissing = profile ? collectMissingObjectFields(profile.behavior, INITIAL_BEHAVIOR_PROFILE, 'behavior') : ['users document'];
+    const userMissing = profile ? ['uid','email','displayName','photoURL','provider'].filter(k => isMissingMemberValue(profile[k])) : [];
+    const accountStatus = String(member?.accountStatus || profile?.accountStatus || 'active').toLowerCase();
+    const blocked = ['locked','blocked'].includes(accountStatus) || (accountStatus === 'suspended' && (() => { const t = member?.suspendedUntil?.toMillis?.() ?? (member?.suspendedUntil ? new Date(member.suspendedUntil).getTime() : 0); return t > Date.now(); })());
+    const missingFields = [...memberMissing.map(x => `memberRequests.${x}`), ...userMissing.map(x => `users.${x}`), ...behaviorMissing.map(x => `users.${x}`)];
+    results.push({ uid, displayName: user.displayName || member?.displayName || profile?.displayName || user.email || uid, email: user.email || '', role: member?.role || profile?.role || 'guest', status: member?.status || profile?.status || 'none', memberExists: memberSnap.exists, userExists: userSnap.exists, blocked, missingFields });
+  }
+  return { totalChecked: results.length, needsUpdate: results.filter(x => x.missingFields.length && !x.blocked && x.memberExists).length, results };
+});
+
+// Repair only the explicitly selected UIDs and only absent fields. Never touches IDM or existing values.
+exports.repairSelectedXncAccountProfiles = onCall({ region: REGION, timeoutSeconds: 240 }, async request => {
+  const actor = await requireXncAccountAdmin(request);
+  const uids = [...new Set((Array.isArray(request.data?.uids) ? request.data.uids : []).map(v => cleanString(v, 128)).filter(Boolean))];
+  if (!uids.length || uids.length > 200) throw new HttpsError('invalid-argument', 'Chọn từ 1 đến 200 tài khoản để cập nhật.');
+  const results = [];
+  for (const uid of uids) {
+    const authUser = await getAuth().getUser(uid).catch(() => null);
+    if (!authUser) { results.push({ uid, state: 'skipped', reason: 'auth_user_missing' }); continue; }
+    const memberRef = db.doc(`memberRequests/${uid}`);
+    const userRef = db.doc(`users/${uid}`);
+    const outcome = await db.runTransaction(async tx => {
+      const [memberSnap, userSnap] = await Promise.all([tx.get(memberRef), tx.get(userRef)]);
+      if (!memberSnap.exists) return { state: 'skipped', reason: 'member_document_missing_use_initialize_button' };
+      const member = memberSnap.data();
+      const userData = userSnap.exists ? userSnap.data() : {};
+      const accountStatus = String(member.accountStatus || userData.accountStatus || 'active').toLowerCase();
+      if (['locked','blocked'].includes(accountStatus)) return { state: 'skipped', reason: 'account_locked' };
+      if (accountStatus === 'suspended') {
+        const until = member.suspendedUntil?.toMillis?.() ?? (member.suspendedUntil ? new Date(member.suspendedUntil).getTime() : 0);
+        if (until > Date.now()) return { state: 'skipped', reason: 'account_suspended' };
+      }
+      const defaults = getMemberTemplateDefaults(member.role || 'member');
+      const memberPatch = {};
+      for (const [group, values] of Object.entries(defaults)) {
+        const current = member[group] && typeof member[group] === 'object' ? member[group] : {};
+        const nested = {};
+        for (const [key, value] of Object.entries(values)) if (isMissingMemberValue(current[key])) nested[key] = value;
+        if (Object.keys(nested).length) memberPatch[group] = { ...current, ...nested };
+      }
+      for (const key of ['uid','email','displayName','nickname','photoURL','provider','role','status']) {
+        if (isMissingMemberValue(member[key])) {
+          const values = { uid, email: authUser.email || '', displayName: authUser.displayName || authUser.email || 'Thành viên XNC', nickname: authUser.displayName || authUser.email || 'Thành viên XNC', photoURL: authUser.photoURL || '', provider: 'google', role: 'member', status: 'pending' };
+          memberPatch[key] = values[key];
+        }
+      }
+      for (const key of ['xp','level','coin','contributionPoints']) if (isMissingMemberValue(member[key])) memberPatch[key] = ({ xp: 0, level: 1, coin: 100, contributionPoints: 0 })[key];
+      const behavior = userData.behavior && typeof userData.behavior === 'object' ? userData.behavior : {};
+      const behaviorPatch = {};
+      for (const [key, value] of Object.entries(INITIAL_BEHAVIOR_PROFILE)) {
+        if (key === 'traits' || key === 'metrics') {
+          const current = behavior[key] && typeof behavior[key] === 'object' ? behavior[key] : {};
+          const nested = {};
+          for (const [field, fallback] of Object.entries(value)) if (isMissingMemberValue(current[field])) nested[field] = fallback;
+          if (Object.keys(nested).length) behaviorPatch[key] = { ...current, ...nested };
+        } else if (isMissingMemberValue(behavior[key])) behaviorPatch[key] = value;
+      }
+      const userPatch = {};
+      for (const [key, value] of Object.entries({ uid, email: authUser.email || '', displayName: authUser.displayName || authUser.email || '', photoURL: authUser.photoURL || '', provider: 'google' })) if (isMissingMemberValue(userData[key])) userPatch[key] = value;
+      if (Object.keys(behaviorPatch).length) userPatch.behavior = { ...behavior, ...behaviorPatch };
+      const changed = Object.keys(memberPatch).length || Object.keys(userPatch).length;
+      if (Object.keys(memberPatch).length) { memberPatch.updatedAt = FieldValue.serverTimestamp(); tx.set(memberRef, memberPatch, { merge: true }); }
+      if (Object.keys(userPatch).length) { if (!userSnap.exists) userPatch.createdAt = FieldValue.serverTimestamp(); userPatch.updatedAt = FieldValue.serverTimestamp(); tx.set(userRef, userPatch, { merge: true }); }
+      return { state: changed ? 'updated_missing_fields_only' : 'already_complete', memberFields: Object.keys(memberPatch), userFields: Object.keys(userPatch) };
+    });
+    results.push({ uid, ...outcome });
+  }
+  await db.collection('accountAuditLogs').add({ action: 'repair_selected_account_missing_fields', actorUid: actor.uid, actorEmail: actor.token.email || '', selectedUids: uids, results, createdAt: FieldValue.serverTimestamp() });
+  return { success: true, selected: uids.length, updated: results.filter(x => x.state === 'updated_missing_fields_only').length, results };
+});
+
 exports.checkApprovedMembersMissingIdm = onCall({ region: REGION }, async request => {
   await requireAdmin(request);
   const snap = await db.collection('memberRequests').where('status', '==', 'approved').limit(500).get();

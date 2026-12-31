@@ -13,6 +13,7 @@ const ROLES = ["guest", "member", "contributor", "creator", "ceo", "admin", "fou
 const STATUSES = ["none", "pending", "approved", "rejected", "blocked"];
 let toastTimer;
 let accountCache = [];
+let profileAuditResults = [];
 let isAdmin = false;
 let currentUser = null;
 let memberRequestState = "signed_out";
@@ -370,6 +371,50 @@ $("member-request-table-body").addEventListener("click", async event => {
 });
 
 $("refresh-accounts").addEventListener("click", loadAccounts);
+function renderProfileAudit() {
+  const host = $("profile-audit-results");
+  const rows = profileAuditResults.filter(item => item.missingFields?.length);
+  if (!rows.length) { host.textContent = "Không tìm thấy field thiếu trong các hồ sơ đã quét."; $("update-selected-profiles").disabled = true; return; }
+  host.innerHTML = `<div class="account-table-wrap"><table class="account-table"><thead><tr><th>Chọn</th><th>Tài khoản</th><th>Role / Status</th><th>Field thiếu</th></tr></thead><tbody>${rows.map(item => `<tr><td><input class="profile-audit-check" type="checkbox" value="${escapeHTML(item.uid)}" ${item.blocked || !item.memberExists ? "disabled" : ""}></td><td><strong>${escapeHTML(item.displayName || item.email || item.uid)}</strong><div class="account-secondary">${escapeHTML(item.email || item.uid)}</div></td><td>${escapeHTML(item.role || "guest")} / ${escapeHTML(item.status || "none")}${item.blocked ? " · Tài khoản đang khóa/tạm khóa" : ""}</td><td><div class="audit-field-list">${item.missingFields.map(field => `<code>${escapeHTML(field)}</code>`).join(" ")}${!item.memberExists ? "<small> · Dùng nút Khởi tạo hồ sơ riêng</small>" : ""}</div></td></tr>`).join("")}</tbody></table></div>`;
+  $("update-selected-profiles").disabled = true;
+  $("select-profile-audit-all").disabled = !rows.some(item => item.memberExists && !item.blocked);
+  $("clear-profile-audit-selection").disabled = false;
+}
+$("audit-profile-fields")?.addEventListener("click", async () => {
+  if (!isAdmin) return toast("Bạn không có quyền quản trị.");
+  if (!accountCache.length) await loadAccounts();
+  const button = $("audit-profile-fields"); button.disabled = true;
+  $("profile-audit-results").textContent = "Đang quét field của từng UID…";
+  try {
+    const result = await callable("auditSelectedXncAccountProfiles")({ uids: accountCache.map(a => a.uid) });
+    profileAuditResults = result.data.results || [];
+    const count = profileAuditResults.filter(x => x.missingFields?.length).length;
+    $("profile-audit-summary").textContent = `Đã kiểm tra ${result.data.totalChecked || 0} tài khoản · ${count} tài khoản có field thiếu · chưa ghi dữ liệu.`;
+    renderProfileAudit();
+  } catch (error) { console.error(error); $("profile-audit-results").textContent = `Kiểm tra thất bại: ${error.code || error.message}`; }
+  finally { button.disabled = false; }
+});
+$("select-profile-audit-all")?.addEventListener("click", () => { document.querySelectorAll(".profile-audit-check:not(:disabled)").forEach(input => { input.checked = true; }); });
+$("clear-profile-audit-selection")?.addEventListener("click", () => { document.querySelectorAll(".profile-audit-check").forEach(input => { input.checked = false; }); });
+$("profile-audit-results")?.addEventListener("change", event => { if (event.target.matches(".profile-audit-check")) { const selected = document.querySelectorAll(".profile-audit-check:checked").length; $("update-selected-profiles").disabled = selected === 0; } });
+$("update-selected-profiles")?.addEventListener("click", async () => {
+  const uids = [...document.querySelectorAll(".profile-audit-check:checked:not(:disabled)")].map(input => input.value);
+  if (!uids.length) return toast("Chưa chọn tài khoản nào.");
+  const names = uids.map(uid => profileAuditResults.find(x => x.uid === uid)?.displayName || uid);
+  if (!window.confirm(`Chỉ cập nhật ${uids.length} tài khoản đã chọn?\n\n${names.join("\n")}\n\nChỉ field đang thiếu được bổ sung. IDM và dữ liệu hiện có được giữ nguyên.`)) return;
+  const button = $("update-selected-profiles"); button.disabled = true;
+  try {
+    const result = await callable("repairSelectedXncAccountProfiles")({ uids });
+    const updated = result.data.updated || 0;
+    $("profile-audit-results").textContent = `Hoàn tất: ${updated}/${uids.length} tài khoản được bổ sung field thiếu. Đang quét lại…`;
+    const audit = await callable("auditSelectedXncAccountProfiles")({ uids });
+    profileAuditResults = audit.data.results || [];
+    $("profile-audit-summary").textContent = `Đã cập nhật ${updated} tài khoản · quét lại ${uids.length} tài khoản.`;
+    renderProfileAudit();
+    await loadAccounts();
+  } catch (error) { console.error(error); $("profile-audit-results").textContent = `Cập nhật thất bại: ${error.code || error.message}`; }
+  finally { button.disabled = false; }
+});
 $("initialize-accounts").addEventListener("click", async () => {
   if (!isAdmin) return toast("Bạn không có quyền quản trị.");
   const missing = accountCache.filter(account => !account.hasMemberRequest);

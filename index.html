@@ -93,6 +93,12 @@
           <div class="admin-actions"><button id="refresh-accounts" class="button button-outline">Làm mới danh sách</button><button id="initialize-accounts" class="button button-primary">Khởi tạo hồ sơ còn thiếu</button></div>
         </div>
         <div class="admin-help">Quy tắc khởi tạo mặc định: sane.htth@gmail.com → admin; test@gmail.com → guest; các tài khoản còn lại chưa có hồ sơ → member. Hồ sơ đã có sẽ không bị ghi đè; hệ thống chỉ bổ sung các trường còn thiếu theo member-template.json của XNC Main cũ, bao gồm stats, metrics, traits, times và permissions.</div>
+        <section class="member-review-panel" aria-labelledby="profile-audit-title">
+          <div class="member-review-heading"><div><span class="section-kicker">XNC DATA INTEGRITY</span><h3 id="profile-audit-title">Kiểm tra field thiếu & cập nhật có chọn lọc</h3><p id="profile-audit-summary">Quét tài khoản hiện có, chỉ báo field thiếu; chưa ghi dữ liệu.</p></div><div class="admin-actions"><button id="audit-profile-fields" class="button button-outline" type="button">Kiểm tra field thiếu</button><button id="update-selected-profiles" class="button button-primary" type="button" disabled>Cập nhật người được chọn</button></div></div>
+          <div class="admin-help">Chỉ cập nhật UID được tích chọn. Backend kiểm tra lại từng UID và chỉ bổ sung field trống; không thay IDM, XP/Coin/Level/CP hiện có, Role/Status hiện có hoặc Behavior đã có. Tài khoản đang khóa/tạm khóa còn hiệu lực sẽ bị bỏ qua. Hồ sơ chưa có memberRequests dùng nút Khởi tạo hồ sơ riêng.</div>
+          <div class="admin-actions"><button id="select-profile-audit-all" class="button button-outline" type="button" disabled>Chọn tất cả cần cập nhật</button><button id="clear-profile-audit-selection" class="button button-outline" type="button" disabled>Bỏ chọn</button></div>
+          <div id="profile-audit-results" class="profile-message" aria-live="polite">Chưa chạy kiểm tra.</div>
+        </section>
         <section class="member-review-panel" aria-labelledby="idm-audit-title">
           <div class="member-review-heading">
             <div><span class="section-kicker">XNC IDENTITY</span><h3 id="idm-audit-title">Kiểm tra và cấp IDM còn thiếu</h3><p id="idm-audit-summary">Chỉ quét hồ sơ Member đã approved nhưng chưa có idm, joinCode hoặc joincode.</p></div>
