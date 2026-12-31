@@ -18,4 +18,4 @@ export const db = getFirestore(app);
 // RTDB is initialized explicitly using the URL shown in the Firebase Console.
 export const rtdb = getDatabase(app, realtimeDatabaseURL);
 export const functions = getFunctions(app, "asia-southeast1");
-export { onAuthStateChanged, signInWithPopup, signOut, doc, getDoc, collection, getDocs, query, where, httpsCallable };
+export { onAuthStateChanged, signInWithPopup, signOut, doc, getDoc, collection, getDocs, query, where, onSnapshot, orderBy, limit, httpsCallable };
