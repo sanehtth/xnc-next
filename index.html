@@ -92,13 +92,13 @@
           <div><strong id="admin-count">Chưa tải danh sách</strong><p id="admin-note">Danh sách được lấy từ Firebase Authentication và đối chiếu với memberRequests, users.</p></div>
           <div class="admin-actions"><button id="refresh-accounts" class="button button-outline">Làm mới danh sách</button><button id="initialize-accounts" class="button button-primary">Khởi tạo hồ sơ còn thiếu</button></div>
         </div>
-        <div class="admin-help">Quy tắc khởi tạo mặc định: sane.htth@gmail.com → admin; test@gmail.com → guest; các tài khoản còn lại chưa có hồ sơ → member. Hồ sơ đã có trong memberRequests sẽ được giữ nguyên.</div>
+        <div class="admin-help">Quy tắc khởi tạo mặc định: sane.htth@gmail.com → admin; test@gmail.com → guest; các tài khoản còn lại chưa có hồ sơ → member. Hồ sơ đã có sẽ không bị ghi đè; hệ thống chỉ bổ sung các trường còn thiếu theo member-template.json của XNC Main cũ, bao gồm stats, metrics, traits, times và permissions.</div>
         <section class="member-review-panel" aria-labelledby="idm-audit-title">
           <div class="member-review-heading">
             <div><span class="section-kicker">XNC IDENTITY</span><h3 id="idm-audit-title">Kiểm tra và cấp IDM còn thiếu</h3><p id="idm-audit-summary">Chỉ quét hồ sơ Member đã approved nhưng chưa có idm, joinCode hoặc joincode.</p></div>
             <div class="admin-actions"><button id="check-missing-idm" class="button button-outline" type="button">Kiểm tra IDM</button><button id="backfill-missing-idm" class="button button-primary" type="button" disabled>Cấp IDM còn thiếu</button></div>
           </div>
-          <p class="admin-help">Mọi mã bắt đầu bằng XNC (idm/joinCode/joincode) được khóa vĩnh viễn và bỏ qua; không cấp lại hoặc ghi đè. Tác vụ này chỉ ghi trường idm và registry; không thay đổi XP, Coin, Level, Role, Status hoặc dữ liệu hoạt động.</p>
+          <p class="admin-help">Mọi mã bắt đầu bằng XNC (idm/joinCode/joincode) được khóa vĩnh viễn và bỏ qua; không cấp lại hoặc ghi đè. Tác vụ này chỉ cấp IDM cho Member đã approved còn thiếu mã; không khởi tạo lại hồ sơ, không thay đổi XP, Coin, Level, Role, Status, metrics, traits hoặc dữ liệu hoạt động.</p>
           <div id="idm-audit-results" class="profile-message" aria-live="polite">Chưa chạy kiểm tra.</div>
         </section>
         <section class="member-review-panel" aria-labelledby="member-review-title">

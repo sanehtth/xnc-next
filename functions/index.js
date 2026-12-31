@@ -185,7 +185,7 @@ exports.autoApproveMemberRequests = onSchedule({ schedule: 'every 5 minutes', ti
 
 // Audit approved member profiles and report missing IDM/template fields.
 const MEMBER_TEMPLATE_DEFAULTS = {
-  permissions: { wall_post: true, submit_content: false, publish_content: false, approve_member: false, view_reports: false, import_export: false, shop_transactions: false },
+  permissions: { wall_post: true, submit_content: false, publish_content: false, approve_member: false, view_reports: false, import_export: false, shop_transactions: false, view_creator: ['contributor','creator','ceo','admin','founder'].includes(role) },
   stats: { coin: 100, level: 1, xp: 0, contributionPoints: 0 },
   metrics: { FI: 0, PI: 0, PIStar: 0 },
   traits: { competitiveness: 0, creativity: 0, perfectionism: 0, playfulness: 0, selfImprovement: 0, sociability: 0 },
@@ -1673,62 +1673,88 @@ exports.initializeXncAccountProfiles = onCall({ region: REGION, timeoutSeconds: 
   const actor = await requireXncAccountAdmin(request);
   const entries = Array.isArray(request.data?.accounts) ? request.data.accounts : [];
   if (!entries.length || entries.length > 200) throw new HttpsError('invalid-argument', 'Danh sách khởi tạo phải có từ 1 đến 200 tài khoản.');
-  const authUsers = new Map();
+  const results = [];
   for (const entry of entries) {
     const uid = cleanString(entry?.uid, 128);
     if (!uid) throw new HttpsError('invalid-argument', 'Thiếu UID tài khoản.');
     const user = await getAuth().getUser(uid).catch(() => null);
     if (!user) throw new HttpsError('not-found', `Không tìm thấy tài khoản UID ${uid}.`);
-    authUsers.set(uid, user);
-  }
-  const batch = db.batch();
-  const results = [];
-  for (const entry of entries) {
-    const uid = cleanString(entry.uid, 128);
-    const user = authUsers.get(uid);
     let role = normalizeAccountRole(entry.role);
     if (String(user.email || '').toLowerCase() === XNC_BOOTSTRAP_ADMIN_EMAIL) role = 'admin';
-    const status = accountStatusForRole(role);
-    const ref = db.collection('memberRequests').doc(uid);
-    const existing = await ref.get();
-    if (existing.exists) {
-      results.push({ uid, email: user.email || '', action: 'kept_existing', role: existing.data().role || role });
-      continue;
-    }
-    batch.set(ref, {
-      uid,
-      email: user.email || '',
-      displayName: user.displayName || '',
-      photoURL: user.photoURL || '',
-      role,
-      status,
-      createdAt: FieldValue.serverTimestamp(),
-      createdBy: { uid: actor.uid, email: actor.token.email || '' },
-      source: 'xnc_admin_initialization',
-      xp: 0,
-      level: 1,
-      coin: 0,
-      contributionPoints: 0,
-      permissions: {},
-      metrics: { fi: 0, pi: 0, piStar: 0 },
-      traits: {}
-    }, { merge: false });
-    const existingClaims = user.customClaims || {};
-    await getAuth().setCustomUserClaims(uid, {
-      ...existingClaims,
-      xncRole: role,
-      xncAdmin: ['admin', 'founder'].includes(role) && status === 'approved'
+    const ref = db.doc(`memberRequests/${uid}`);
+    const userRef = db.doc(`users/${uid}`);
+    const outcome = await db.runTransaction(async tx => {
+      const [profileSnap, userSnap] = await Promise.all([tx.get(ref), tx.get(userRef)]);
+      const old = profileSnap.exists ? profileSnap.data() : {};
+      const oldStats = old.stats && typeof old.stats === 'object' ? old.stats : {};
+      const oldMetrics = old.metrics && typeof old.metrics === 'object' ? old.metrics : {};
+      const oldTraits = old.traits && typeof old.traits === 'object' ? old.traits : {};
+      const oldTimes = old.times && typeof old.times === 'object' ? old.times : {};
+      const defaults = {
+        uid,
+        email: user.email || '',
+        displayName: user.displayName || user.email || 'Thành viên XNC',
+        nickname: user.displayName || user.email || 'Thành viên XNC',
+        photoURL: user.photoURL || '', bio: '', provider: 'google',
+        role, status: role === 'guest' ? 'none' : (old.status || 'pending'), accountStatus: old.accountStatus || 'active',
+        suspendedUntil: old.suspendedUntil || null, requestedAt: old.requestedAt || null, submittedAt: old.submittedAt || old.requestedAt || null, approvedAt: old.approvedAt || null,
+        approvedBy: { uid: '', email: '' },
+        permissions: { wall_post: true, submit_content: false, publish_content: false, approve_member: false, view_reports: false, import_export: false, shop_transactions: false, view_creator: ['contributor','creator','ceo','admin','founder'].includes(role) },
+        xp: 0, level: 1, coin: 100, contributionPoints: 0,
+        stats: { coin: 100, level: 1, xp: 0, contributionPoints: 0 },
+        metrics: { FI: 0, PI: 0, PIStar: 0 },
+        traits: { competitiveness: 0, creativity: 0, perfectionism: 0, playfulness: 0, selfImprovement: 0, sociability: 0 },
+        times: { CS: 0, GV: 0, TTF: 0 },
+        adminIndicators: { contributionPoints: 0 },
+        lifecycle: { stage: role === 'guest' ? 'guest' : 'member_pending', approvalMode: 'auto_after_4h', autoApproveAfterHours: 4, idmImmutable: true },
+        source: 'xnc_member_template_v2'
+      };
+      // Existing values always win. Fill only absent fields and nested template members.
+      const patch = {};
+      for (const [key, value] of Object.entries(defaults)) {
+        if (key === 'permissions' || key === 'stats' || key === 'metrics' || key === 'traits' || key === 'times' || key === 'adminIndicators') {
+          const current = old[key] && typeof old[key] === 'object' ? old[key] : {};
+          const merged = { ...value, ...current };
+          if (!profileSnap.exists || !Object.keys(current).length || Object.keys(value).some(k => current[k] === undefined || current[k] === null || current[k] === '')) patch[key] = merged;
+        } else if (old[key] === undefined || old[key] === null || old[key] === '') patch[key] = value;
+      }
+      if (!profileSnap.exists) {
+        patch.createdAt = FieldValue.serverTimestamp();
+        patch.createdBy = { uid: actor.uid, email: actor.token.email || '' };
+        patch.source = 'xnc_admin_initialization';
+      }
+      patch.updatedAt = FieldValue.serverTimestamp();
+      tx.set(ref, patch, { merge: true });
+      const existingUser = userSnap.exists ? userSnap.data() : {};
+      const behavior = existingUser.behavior && typeof existingUser.behavior === 'object' ? existingUser.behavior : {};
+      const behaviorDefaults = INITIAL_BEHAVIOR_PROFILE;
+      const userPatch = {
+        uid,
+        email: existingUser.email || user.email || '',
+        displayName: existingUser.displayName || user.displayName || user.email || '',
+        photoURL: existingUser.photoURL || user.photoURL || '',
+        provider: existingUser.provider || 'google',
+        updatedAt: FieldValue.serverTimestamp()
+      };
+      if (!userSnap.exists) userPatch.createdAt = FieldValue.serverTimestamp();
+      if (!behavior.initialized) userPatch.behavior = { ...behaviorDefaults, ...behavior,
+        traits: { ...behaviorDefaults.traits, ...(behavior.traits || {}) },
+        metrics: { ...behaviorDefaults.metrics, ...(behavior.metrics || {}) },
+        initialized: true, initializedAt: behavior.initializedAt || FieldValue.serverTimestamp()
+      };
+      tx.set(userRef, userPatch, { merge: true });
+      return { action: profileSnap.exists ? 'completed_missing_fields' : 'created', role: old.role || role };
     });
-    results.push({ uid, email: user.email || '', action: 'created', role });
+    results.push({ uid, email: user.email || '', ...outcome });
   }
-  await batch.commit();
   await db.collection('accountAuditLogs').add({
     action: 'initialize_account_profiles', actorUid: actor.uid, actorEmail: actor.token.email || '',
     createdCount: results.filter(x => x.action === 'created').length,
-    keptCount: results.filter(x => x.action === 'kept_existing').length,
+    repairedCount: results.filter(x => x.action === 'completed_missing_fields').length,
     results, createdAt: FieldValue.serverTimestamp()
   });
-  return { success: true, created: results.filter(x => x.action === 'created').length, kept: results.filter(x => x.action === 'kept_existing').length, results };
+  return { success: true, created: results.filter(x => x.action === 'created').length,
+    repaired: results.filter(x => x.action === 'completed_missing_fields').length, results };
 });
 
 exports.updateXncAccountRole = onCall({ region: REGION }, async request => {

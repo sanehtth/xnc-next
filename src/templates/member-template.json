@@ -1,0 +1,89 @@
+{
+  "uid": "",
+  "idm": "",
+  "email": "",
+  "displayName": "",
+  "nickname": "",
+  "photoURL": "",
+  "bio": "",
+  "provider": "google",
+  "role": "member",
+  "status": "pending",
+  "accountStatus": "active",
+  "suspendedUntil": null,
+  "requestedAt": null,
+  "submittedAt": null,
+  "approvedAt": null,
+  "approvedBy": {
+    "uid": "",
+    "email": ""
+  },
+  "permissions": {
+    "wall_post": true,
+    "submit_content": false,
+    "publish_content": false,
+    "approve_member": false,
+    "view_reports": false,
+    "import_export": false,
+    "shop_transactions": false,
+    "view_creator": false
+  },
+  "stats": {
+    "coin": 100,
+    "level": 1,
+    "xp": 0,
+    "contributionPoints": 0
+  },
+  "coin": 100,
+  "level": 1,
+  "xp": 0,
+  "contributionPoints": 0,
+  "metrics": {
+    "FI": 0,
+    "PI": 0,
+    "PIStar": 0
+  },
+  "traits": {
+    "competitiveness": 0,
+    "creativity": 0,
+    "perfectionism": 0,
+    "playfulness": 0,
+    "selfImprovement": 0,
+    "sociability": 0
+  },
+  "behavior": {
+    "initialized": true,
+    "version": "1.0",
+    "traits": {
+      "competitiveness": 0,
+      "creativity": 0,
+      "perfectionism": 0,
+      "playfulness": 0,
+      "selfImprovement": 0,
+      "sociability": 0
+    },
+    "metrics": {
+      "FI": 0,
+      "PI": 0,
+      "PIStar": 0
+    },
+    "eventCount": 0
+  },
+  "times": {
+    "CS": 0,
+    "GV": 0,
+    "TTF": 0
+  },
+  "updatedAt": null,
+  "createdAt": null,
+  "adminIndicators": {
+    "contributionPoints": 0
+  },
+  "lifecycle": {
+    "stage": "member_pending",
+    "approvalMode": "auto_after_4h",
+    "autoApproveAfterHours": 4,
+    "idmImmutable": true
+  },
+  "source": "xnc_member_template_v2"
+}
