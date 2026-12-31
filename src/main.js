@@ -138,6 +138,25 @@ function setupCommunityReader() {
   });
 }
 
+
+// Member Space is a sub-view of Experience. Friends live in the personal area;
+// Chat is a shared interaction service reachable here and from Game & Community.
+function setupMemberSpace() {
+  const view = $("member-space-view");
+  const grid = $("experience-area")?.querySelector(":scope > .module-grid");
+  if (!view || !grid) return;
+  $("open-member-space")?.addEventListener("click", () => {
+    grid.classList.add("hidden");
+    view.classList.remove("hidden");
+    view.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  $("close-member-space")?.addEventListener("click", () => {
+    view.classList.add("hidden");
+    grid.classList.remove("hidden");
+    $("experience-area").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+}
+
 function setupCommunity() {
   setupCommunityReader();
   const slot = $("community-membership-slot");
@@ -553,6 +572,7 @@ onAuthStateChanged(auth, async user => {
 });
 
 setupCommunity();
+setupMemberSpace();
 
 document.querySelectorAll("[data-area]").forEach(button => {
   button.addEventListener("click", () => {
