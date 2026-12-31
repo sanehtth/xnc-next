@@ -5,6 +5,10 @@
 - Firestore realtime listener cho tối đa 100 tin nhắn mới nhất của hội thoại.
 - Firestore Rules giới hạn đọc hội thoại/tin nhắn cho đúng hai UID tham gia; client không được tự ghi/sửa/xóa tin nhắn.
 - Giới hạn tin nhắn 2.000 ký tự và chặn gửi quá nhanh ở backend.
+- Bộ đếm tin chưa đọc theo từng người nhận (`unreadCounts`).
+- Tự đánh dấu đã đọc khi mở hội thoại.
+- Hiển thị số tin chưa đọc cạnh từng người bạn và thông báo trong web khi có tin mới.
+- Hiển thị trạng thái “Đã gửi/Đã đọc” cho tin nhắn do chính mình gửi.
 
 ## Triển khai Firebase
 Chạy tại thư mục dự án, sau khi đăng nhập Firebase CLI và chọn đúng project:

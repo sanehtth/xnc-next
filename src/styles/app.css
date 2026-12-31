@@ -210,3 +210,8 @@
 .chat-message-row.mine .chat-message-bubble{border-color:rgba(140,203,122,.24);border-radius:15px 15px 4px 15px;background:rgba(140,203,122,.16)}
 .chat-message-row small{padding:0 5px;color:var(--muted,#a8b9ac);font-size:.68rem}
 #chat-thread{overflow-y:auto}
+
+/* XNC chat unread indicator */
+.chat-unread-badge{display:inline-flex;align-items:center;justify-content:center;min-width:21px;height:21px;padding:0 6px;border-radius:999px;background:#8ccb7a;color:#102016;font-size:.7rem;font-weight:800;line-height:1}
+.xnc-chat-contact{gap:10px}
+.xnc-chat-contact .chat-contact-meta{min-width:0;flex:1}

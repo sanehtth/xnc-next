@@ -1974,7 +1974,7 @@ exports.xncChat = onCall({ region: REGION, maxInstances: 10 }, async request => 
   const { auth } = await requireActiveSocialMember(request);
   const uid = auth.uid;
   const action = cleanString(request.data?.action, 24);
-  if (action !== 'send') throw new HttpsError('invalid-argument', 'Thao tác Chat không được hỗ trợ.');
+  if (!['send', 'markRead'].includes(action)) throw new HttpsError('invalid-argument', 'Thao tác Chat không được hỗ trợ.');
   const targetUid = cleanString(request.data?.targetUid, 128);
   const body = cleanString(request.data?.text, 2000);
   if (!targetUid || targetUid === uid) throw new HttpsError('invalid-argument', 'Người nhận không hợp lệ.');
@@ -2001,6 +2001,22 @@ exports.xncChat = onCall({ region: REGION, maxInstances: 10 }, async request => 
   const participantUids = [uid, targetUid].sort();
   const conversationId = participantUids.map(v => v.replace(/[^a-zA-Z0-9_-]/g, '_')).join('__');
   const conversationRef = db.doc(`conversations/${conversationId}`);
+  if (action === 'markRead') {
+    await db.runTransaction(async tx => {
+      const snap = await tx.get(conversationRef);
+      if (!snap.exists) return;
+      const data = snap.data();
+      if (!Array.isArray(data.participantUids) || !participantUids.every(v => data.participantUids.includes(v))) {
+        throw new HttpsError('permission-denied', 'Cuộc hội thoại không hợp lệ.');
+      }
+      tx.set(conversationRef, {
+        unreadCounts: { ...(data.unreadCounts || {}), [uid]: 0 },
+        lastReadAtByUid: { ...(data.lastReadAtByUid || {}), [uid]: FieldValue.serverTimestamp() },
+        updatedAt: FieldValue.serverTimestamp()
+      }, { merge: true });
+    });
+    return { success: true, conversationId, read: true };
+  }
   const messageRef = conversationRef.collection('messages').doc();
   const now = Date.now();
 
@@ -2019,6 +2035,11 @@ exports.xncChat = onCall({ region: REGION, maxInstances: 10 }, async request => 
         lastMessage: body,
         lastSenderUid: uid,
         lastSentAtMs: now,
+        unreadCounts: {
+          ...(old.unreadCounts || {}),
+          [uid]: Number(old.unreadCounts?.[uid] || 0),
+          [targetUid]: Number(old.unreadCounts?.[targetUid] || 0) + 1
+        },
         updatedAt: FieldValue.serverTimestamp()
       });
     } else {
@@ -2028,7 +2049,8 @@ exports.xncChat = onCall({ region: REGION, maxInstances: 10 }, async request => 
         updatedAt: FieldValue.serverTimestamp(),
         lastMessage: body,
         lastSenderUid: uid,
-        lastSentAtMs: now
+        lastSentAtMs: now,
+        unreadCounts: { [uid]: 0, [targetUid]: 1 }
       });
     }
     tx.set(messageRef, {

@@ -138,6 +138,11 @@ function setupSocialSpace() {
   let chatFriends = [];
   let selectedChatFriend = null;
   let stopChatListener = null;
+  let stopConversationListener = null;
+  let stopUnreadListener = null;
+  let activeConversationState = {};
+  let latestChatSnapshot = null;
+  let unreadByUid = {};
   const renderChatMessages = snapshot => {
     const host = $("chat-thread");
     if (!host) return;
@@ -149,7 +154,8 @@ function setupSocialSpace() {
       const item = docSnap.data();
       const mine = item.senderUid === currentUser?.uid;
       const time = item.createdAt?.toDate ? item.createdAt.toDate().toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" }) : "";
-      return `<div class="chat-message-row ${mine ? "mine" : "theirs"}"><div class="chat-message-bubble">${esc(item.text || "")}</div><small>${mine ? "Bạn" : esc(selectedChatFriend?.displayName || "Bạn bè")} · ${esc(time)}</small></div>`;
+      const readLabel = mine && selectedChatFriend ? (Number(activeConversationState.unreadCounts?.[selectedChatFriend.uid] || 0) === 0 ? " · Đã đọc" : " · Đã gửi") : "";
+      return `<div class="chat-message-row ${mine ? "mine" : "theirs"}"><div class="chat-message-bubble">${esc(item.text || "")}</div><small>${mine ? "Bạn" : esc(selectedChatFriend?.displayName || "Bạn bè")} · ${esc(time)}${readLabel}</small></div>`;
     }).join("")}</div>`;
     host.scrollTop = host.scrollHeight;
   };
@@ -164,11 +170,14 @@ function setupSocialSpace() {
       host.innerHTML = `<div class="chat-list-empty">${chatFriends.length ? "Không tìm thấy bạn bè phù hợp." : "Bạn chưa có bạn bè. Hãy kết bạn trước để chuẩn bị trò chuyện."}</div>`;
       return;
     }
-    host.innerHTML = visible.map(friend => `<button class="xnc-chat-contact ${selectedChatFriend?.uid === friend.uid ? "active" : ""}" type="button" data-chat-contact="${esc(friend.uid)}"><span class="chat-contact-avatar">${esc((friend.displayName || "X").trim().slice(0,1).toUpperCase())}</span><span class="chat-contact-meta"><strong>${esc(friend.displayName)}</strong><small>${esc(friend.idm || "Thành viên XNC")}</small></span><span class="chat-contact-state" aria-hidden="true"></span></button>`).join("");
+    host.innerHTML = visible.map(friend => `<button class="xnc-chat-contact ${selectedChatFriend?.uid === friend.uid ? "active" : ""}" type="button" data-chat-contact="${esc(friend.uid)}"><span class="chat-contact-avatar">${esc((friend.displayName || "X").trim().slice(0,1).toUpperCase())}</span><span class="chat-contact-meta"><strong>${esc(friend.displayName)}</strong><small>${esc(friend.idm || "Thành viên XNC")}</small></span><span class="chat-contact-state" aria-hidden="true"></span>${Number(unreadByUid[friend.uid] || 0) > 0 ? `<span class="chat-unread-badge">${Math.min(99, Number(unreadByUid[friend.uid]))}</span>` : ""}</button>`).join("");
   };
   const selectChatFriend = uid => {
     selectedChatFriend = chatFriends.find(friend => friend.uid === uid) || null;
     if (stopChatListener) { stopChatListener(); stopChatListener = null; }
+    if (stopConversationListener) { stopConversationListener(); stopConversationListener = null; }
+    activeConversationState = {};
+    latestChatSnapshot = null;
     renderChatContacts(chatFriends, $("chat-contact-filter")?.value || "");
     $("chat-current-name").textContent = selectedChatFriend?.displayName || "Chọn một người bạn";
     $("chat-current-idm").textContent = selectedChatFriend?.idm || "Để xem không gian hội thoại";
@@ -185,7 +194,15 @@ function setupSocialSpace() {
     $("chat-thread").innerHTML = `<div class="chat-welcome"><div class="chat-welcome-icon">✧</div><h4>Đang tải hội thoại…</h4><p>Lịch sử tin nhắn được đồng bộ từ Firebase.</p></div>`;
     const conversationId = [currentUser.uid, selectedChatFriend.uid].sort().map(v => v.replace(/[^a-zA-Z0-9_-]/g, "_")).join("__");
     const messages = query(collection(db, "conversations", conversationId, "messages"), orderBy("createdAt", "asc"), limit(100));
-    stopChatListener = onSnapshot(messages, renderChatMessages, error => {
+    stopConversationListener = onSnapshot(doc(db, "conversations", conversationId), snap => {
+      activeConversationState = snap.exists() ? snap.data() : {};
+      if (latestChatSnapshot) renderChatMessages(latestChatSnapshot);
+    }, error => console.warn("XNC conversation status:", error));
+    stopChatListener = onSnapshot(messages, snapshot => {
+      latestChatSnapshot = snapshot;
+      renderChatMessages(snapshot);
+      callable("xncChat")({ action: "markRead", targetUid: selectedChatFriend.uid }).catch(error => console.warn("XNC mark-read:", error));
+    }, error => {
       console.error("XNC chat listener:", error);
       $("chat-thread").innerHTML = `<div class="chat-welcome"><h4>Không tải được hội thoại</h4><p>${esc(error.message || error.code || "Lỗi quyền truy cập")}</p></div>`;
     });
@@ -217,6 +234,33 @@ function setupSocialSpace() {
     if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); sendChatMessage(); }
   });
 
+  const watchUnreadConversations = () => {
+    if (stopUnreadListener) stopUnreadListener();
+    if (!currentUser) return;
+    const q = query(collection(db, "conversations"), where("participantUids", "array-contains", currentUser.uid));
+    let firstUnreadSnapshot = true;
+    stopUnreadListener = onSnapshot(q, snapshot => {
+      const next = {};
+      snapshot.docs.forEach(item => {
+        const data = item.data();
+        const peerUid = (data.participantUids || []).find(uid => uid !== currentUser.uid);
+        const count = Number(data.unreadCounts?.[currentUser.uid] || 0);
+        if (peerUid && count > 0) next[peerUid] = count;
+      });
+      if (!firstUnreadSnapshot) {
+        Object.entries(next).forEach(([peerUid, count]) => {
+          if (count > Number(unreadByUid[peerUid] || 0) && selectedChatFriend?.uid !== peerUid) {
+            const peer = chatFriends.find(friend => friend.uid === peerUid);
+            toast(`Tin nhắn mới từ ${peer?.displayName || "bạn bè"} (${count} chưa đọc).`);
+          }
+        });
+      }
+      firstUnreadSnapshot = false;
+      unreadByUid = next;
+      renderChatContacts(chatFriends, $("chat-contact-filter")?.value || "");
+    }, error => console.warn("XNC unread listener:", error));
+  };
+
   const refresh = async () => {
     if (!currentUser) { status.textContent = "Vui lòng đăng nhập"; return; }
     status.textContent = "Đang tải…";
@@ -229,6 +273,7 @@ function setupSocialSpace() {
       renderItems("friend-outgoing-list", data.outgoing, "outgoing");
       renderItems("friend-list", data.friends, "friends");
       renderChatContacts(data.friends);
+      watchUnreadConversations();
       status.textContent = "Đã kết nối Friends";
     } catch (error) {
       status.textContent = "Chưa thể tải dữ liệu";
