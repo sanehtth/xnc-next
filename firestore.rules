@@ -1,0 +1,365 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ============================================================
+    // XNC SHARED CORE — identity and role helpers
+    // Canonical profile: memberRequests/{uid}.
+    // Legacy membership.* fields remain supported during migration.
+    // ============================================================
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function profilePath(uid) {
+      return /databases/$(database)/documents/memberRequests/$(uid);
+    }
+
+    function hasProfile(uid) {
+      return exists(profilePath(uid));
+    }
+
+    function profile(uid) {
+      return get(profilePath(uid)).data;
+    }
+
+    function hasCurrentProfile() {
+      return signedIn() && hasProfile(request.auth.uid);
+    }
+
+    function adminEmail() {
+      return signedIn()
+        && request.auth.token.email == "sane.htth@gmail.com";
+    }
+
+    function hasRole(roles) {
+      return hasCurrentProfile()
+        && (
+          (('role' in profile(request.auth.uid))
+            && profile(request.auth.uid).role in roles)
+          ||
+          (('membership' in profile(request.auth.uid))
+            && ('role' in profile(request.auth.uid).membership)
+            && profile(request.auth.uid).membership.role in roles)
+        );
+    }
+
+    function isApproved() {
+      return hasCurrentProfile()
+        && (
+          (('status' in profile(request.auth.uid))
+            && profile(request.auth.uid).status in ["approved", "normal"])
+          ||
+          (('membership' in profile(request.auth.uid))
+            && ('status' in profile(request.auth.uid).membership)
+            && profile(request.auth.uid).membership.status in ["approved", "normal"])
+        );
+    }
+
+    function isActiveRole(roles) {
+      return isApproved() && hasRole(roles);
+    }
+
+    function isAdmin() {
+      return adminEmail()
+        || isActiveRole(["admin", "founder"]);
+    }
+
+    function isCeoOrAbove() {
+      return isActiveRole(["ceo", "admin", "founder"]);
+    }
+
+    function isCreationRole() {
+      return isActiveRole(["contributor", "creator", "ceo", "admin", "founder"]);
+    }
+
+    function isActiveMember() {
+      return isActiveRole(["member", "contributor", "creator", "ceo", "admin", "founder"]);
+    }
+
+    // ============================================================
+    // MEMBER PROFILE — owner can create a minimal guest profile and
+    // update behavior telemetry only. Balances and roles are backend-owned.
+    // ============================================================
+
+    match /memberRequests/{uid} {
+      allow get: if isOwner(uid) || isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isOwner(uid)
+        && request.resource.data.keys().hasOnly(["membership", "behavior"])
+        && request.resource.data.membership.role == "guest"
+        && request.resource.data.membership.status == "normal";
+
+      allow update: if isOwner(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["behavior"]);
+
+      // Profile deletion and all privileged profile changes use trusted backend code.
+      allow delete: if false;
+    }
+
+    // Registration queue and IDM counters are written by callable Functions.
+    match /memberJoinRequests/{uid} {
+      allow read, write: if false;
+    }
+
+    match /memberIdmCounters/{counterId} {
+      allow read, write: if false;
+    }
+
+    // ============================================================
+    // XNC EXPERIENCE — missions, submissions, attendance, rewards
+    // ============================================================
+
+    match /missions/{missionId} {
+      allow get, list: if true;
+
+      function canClaimMission() {
+        return isActiveMember()
+          && resource.data.status in ["approved", "open"]
+          && (!("assignee" in resource.data) || resource.data.assignee == null);
+      }
+
+      function onlyClaimFieldsChanged() {
+        return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(["assignee", "assignedAt", "updatedAt"]);
+      }
+
+      allow create: if isCreationRole()
+        && request.resource.data.createdBy.uid == request.auth.uid
+        && request.resource.data.status in ["draft", "ai_pending"];
+
+      allow update: if (
+          isCreationRole()
+          && resource.data.createdBy.uid == request.auth.uid
+          && resource.data.status in ["draft", "ai_pending"]
+          && request.resource.data.status in ["draft", "ai_pending"]
+        ) || (
+          isAdmin()
+          && request.resource.data.status in ["approved", "rejected", "closed", "draft"]
+        ) || (
+          canClaimMission()
+          && onlyClaimFieldsChanged()
+          && request.resource.data.assignee.uid == request.auth.uid
+        );
+
+      allow delete: if false;
+    }
+
+    // Submission creation and review are callable-function operations.
+    // Members may read only their own submissions; Admin/Founder may review the queue.
+    match /missionSubmissions/{submissionId} {
+      allow get, list: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create, update, delete: if false;
+    }
+
+    // Reward ledgers are immutable from clients.
+    match /xpTransactions/{transactionId} {
+      allow get, list: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create, update, delete: if false;
+    }
+
+    match /contributionTransactions/{transactionId} {
+      allow get, list: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create, update, delete: if false;
+    }
+
+    match /shopTransactions/{transactionId} {
+      allow get, list: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create, update, delete: if false;
+    }
+
+    match /attendanceRecords/{recordId} {
+      allow read, write: if false;
+    }
+
+    match /attendanceGiftGrants/{grantId} {
+      allow read, write: if false;
+    }
+
+    match /systemSettings/{settingId} {
+      allow read, write: if false;
+    }
+
+    match /memberBehaviorEvents/{eventId} {
+      allow read, write: if false;
+    }
+
+    // ============================================================
+    // XNC EXPERIENCE — shop and inventory
+    // ============================================================
+
+    match /shopProductProposals/{proposalId} {
+      allow get, list: if isAdmin()
+        || (signedIn() && resource.data.ownerUid == request.auth.uid);
+      // Proposal creation/review is handled by createShopProposal and reviewShopProposal.
+      allow create, update, delete: if false;
+    }
+
+    match /shopProducts/{productId} {
+      allow get, list: if isAdmin()
+        || (isActiveMember() && (
+          resource.data.status == "active"
+          || resource.data.sellerUid == request.auth.uid
+        ));
+      // Price, stock, status and publication are backend-owned.
+      allow create, update, delete: if false;
+    }
+
+    match /shopOrders/{orderId} {
+      allow get, list: if isAdmin()
+        || (signedIn() && (
+          resource.data.buyerUid == request.auth.uid
+          || resource.data.sellerUid == request.auth.uid
+        ));
+      allow create, update, delete: if false;
+    }
+
+    match /shopCarts/{uid} {
+      allow get, create, update, delete: if isOwner(uid) && isActiveMember();
+    }
+
+    match /shopAuditLogs/{logId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /memberInventory/{uid}/{inventoryType}/{itemId} {
+      allow get, list: if isOwner(uid);
+      allow create, update, delete: if false;
+    }
+
+    // ============================================================
+    // XNC CREATION — story and CPD workspaces
+    // ============================================================
+
+    match /XNC_story/{storyId} {
+      allow read: if true;
+      allow create: if isCreationRole()
+        && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if isAdmin()
+        || (isCreationRole() && resource.data.uid == request.auth.uid);
+
+      match /items/{itemId} {
+        allow read: if true;
+        allow create: if isCreationRole()
+          && request.resource.data.uid == request.auth.uid;
+        allow update, delete: if isAdmin()
+          || (isCreationRole() && resource.data.uid == request.auth.uid);
+      }
+    }
+
+    match /remix_story/{storyId} {
+      allow read: if true;
+      allow create: if isCreationRole()
+        && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if isAdmin()
+        || (isCreationRole() && resource.data.uid == request.auth.uid);
+
+      match /items/{itemId} {
+        allow read: if true;
+        allow create: if isCreationRole()
+          && request.resource.data.uid == request.auth.uid;
+        allow update, delete: if isAdmin()
+          || (isCreationRole() && resource.data.uid == request.auth.uid);
+      }
+    }
+
+    match /cpdProjects/{projectId} {
+      allow get, list: if isCeoOrAbove()
+        && (resource.data.ownerUid == request.auth.uid || isAdmin());
+
+      allow create: if isCeoOrAbove()
+        && request.resource.data.ownerUid == request.auth.uid;
+
+      allow update: if isCeoOrAbove()
+        && (resource.data.ownerUid == request.auth.uid || isAdmin())
+        && request.resource.data.ownerUid == resource.data.ownerUid;
+
+      allow delete: if isCeoOrAbove()
+        && (resource.data.ownerUid == request.auth.uid || isAdmin());
+
+      match /{subCollection}/{itemId} {
+        function parentProject() {
+          return get(/databases/$(database)/documents/cpdProjects/$(projectId)).data;
+        }
+        allow read, create, update, delete: if isCeoOrAbove()
+          && (parentProject().ownerUid == request.auth.uid || isAdmin());
+      }
+    }
+
+    // Read-only compatibility for profile locations used by XNC Next.
+    // Canonical role/status writes remain in memberRequests and are backend-owned.
+    match /users/{uid} {
+      allow get: if isOwner(uid) || isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /người dùng/{uid} {
+      allow get: if isOwner(uid) || isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // AI provider configuration is private to the account owner and restricted
+    // to CEO/Admin/Founder. API keys remain client-readable; production proxying
+    // is a separate security improvement and is not implied by these Rules.
+    match /users/{uid}/settings/aiProviders {
+      allow get: if isOwner(uid) && isCeoOrAbove();
+      allow list: if false;
+      allow create, update, delete: if isOwner(uid) && isCeoOrAbove();
+    }
+
+    // ============================================================
+    // REGISTRIES — published records for active members; management
+    // restricted to Admin/Founder.
+    // ============================================================
+
+    match /toolRegistry/{toolId} {
+      allow get, list: if isAdmin()
+        || (isActiveMember() && resource.data.published == true);
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /gameRegistry/{gameId} {
+      allow get, list: if isAdmin()
+        || (isActiveMember() && resource.data.published == true);
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ============================================================
+    // GOVERNANCE — Smart Approval. All mutations use callable Functions.
+    // ============================================================
+
+    match /approvalPolicies/{moduleId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /approvalRequests/{requestId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /approvalAudit/{auditId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Explicit default deny. New collections must receive an audited rule.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

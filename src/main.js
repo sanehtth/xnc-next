@@ -30,19 +30,33 @@ function escapeHTML(value) {
   return String(value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
 }
 function callable(name) { return httpsCallable(functions, name); }
-function setActiveArea(area) {
-  const allowedArea = area === "admin" && !isAdmin ? "experience" : area;
+const AREA_STORAGE_KEY = "xnc-next-active-area";
+
+function setActiveArea(area, { persist = true } = {}) {
+  const allowedArea = area === "admin" && isAdmin ? "admin"
+    : area === "creation" ? "creation" : "experience";
+
   document.querySelectorAll("[data-tab-panel]").forEach(panel => {
     panel.classList.toggle("hidden", panel.dataset.tabPanel !== allowedArea);
   });
+
   document.querySelectorAll(".nav-item").forEach(item => {
-    item.classList.toggle("active", item.dataset.area === allowedArea);
-    item.setAttribute("aria-selected", item.dataset.area === allowedArea ? "true" : "false");
+    const active = item.dataset.area === allowedArea;
+    item.classList.toggle("active", active);
+    item.setAttribute("aria-selected", String(active));
+    item.tabIndex = active ? 0 : -1;
   });
+
   document.querySelectorAll("[data-area]:not(.nav-item)").forEach(button => {
-    if (button.dataset.area === allowedArea) button.setAttribute("aria-pressed", "true");
-    else button.setAttribute("aria-pressed", "false");
+    button.setAttribute("aria-pressed", String(button.dataset.area === allowedArea));
   });
+
+  // Persist only the two public areas. Admin access is recalculated from Firebase.
+  if (persist && (allowedArea === "experience" || allowedArea === "creation")) {
+    try { localStorage.setItem(AREA_STORAGE_KEY, allowedArea); }
+    catch (error) { console.warn("Could not save selected XNC area:", error); }
+  }
+
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 function showAdminAccess(enabled) {
@@ -237,5 +251,35 @@ document.querySelectorAll("[data-area]").forEach(button => {
     if (area === "admin" && isAdmin && !accountCache.length) loadAccounts();
   });
 });
-setActiveArea("experience");
+
+// Accessible keyboard navigation for the currently visible navigation tabs.
+document.querySelectorAll(".nav-item").forEach(tab => {
+  tab.addEventListener("keydown", event => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    const visibleTabs = [...document.querySelectorAll(".nav-item")]
+      .filter(item => !item.classList.contains("hidden"));
+    if (!visibleTabs.length) return;
+    event.preventDefault();
+    const currentIndex = visibleTabs.indexOf(tab);
+    if (currentIndex < 0) return;
+    let nextIndex = currentIndex;
+    if (event.key === "ArrowRight") nextIndex = (currentIndex + 1) % visibleTabs.length;
+    if (event.key === "ArrowLeft") nextIndex = (currentIndex - 1 + visibleTabs.length) % visibleTabs.length;
+    if (event.key === "Home") nextIndex = 0;
+    if (event.key === "End") nextIndex = visibleTabs.length - 1;
+    const nextTab = visibleTabs[nextIndex];
+    nextTab.focus();
+    setActiveArea(nextTab.dataset.area);
+    if (nextTab.dataset.area === "admin" && isAdmin && !accountCache.length) loadAccounts();
+  });
+});
+
+let initialArea = "experience";
+try {
+  const savedArea = localStorage.getItem(AREA_STORAGE_KEY);
+  if (savedArea === "experience" || savedArea === "creation") initialArea = savedArea;
+} catch (error) {
+  console.warn("Could not restore selected XNC area:", error);
+}
+setActiveArea(initialArea, { persist: false });
 setConnection("Đang kết nối Firebase", "pending");

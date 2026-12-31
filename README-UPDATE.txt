@@ -1,18 +1,37 @@
-# XNC Next — Separate Experience / Creation tabs
+XNC NEXT — MERGED UPDATE
 
-## Files to replace
-- `index.html`
-- `src/main.js`
+Base:
+- xnc-next-main.zip uploaded for this turn (authoritative latest project files).
 
-Do not replace or delete `src/firebase/`, `src/core/`, `src/styles/`, `netlify.toml`, `package.json`, or Firebase configuration files.
+Merged:
+- Preserved the latest Admin account-management UI and callable integration.
+- Restored Experience / Creation tab persistence using localStorage.
+- Added accessible Left / Right / Home / End keyboard navigation.
+- Kept Admin tab gated by the existing client-side admin visibility logic; server callable authorization remains required.
 
-## Upload
-Copy the two files above into the same paths in the `xnc-next` GitHub repository and overwrite those two files only. Commit to the branch connected to Netlify.
+Firestore:
+- firestore.rules is included as a REVIEW CANDIDATE only.
+- firebase.json is intentionally NOT wired to deploy Firestore Rules yet.
+- Do not deploy these rules until tested against the current legacy collections and all active client flows.
+- The three Admin callables use Firebase Admin SDK and enforce server-side Admin authorization.
 
-## Expected behavior
-- Experience and Creation are mutually exclusive panels.
-- The selected tab is remembered in browser localStorage.
-- Hero buttons switch to the selected panel.
-- Keyboard tab navigation supports Left/Right/Home/End.
-- Firebase Authentication and read-only profile logic are retained unchanged.
-- No Firebase data or rules are modified.
+Files changed from uploaded base:
+- src/main.js
+Files added:
+- firestore.rules
+- docs/FIRESTORE_RULES_AUDIT_v1.0.md (if supplied)
+- docs/FIRESTORE_RULES_TEST_MATRIX_v1.0.md (if supplied)
+
+Validation performed:
+- Node syntax checks for src/main.js and functions/index.js.
+- JSON parsing for package/config JSON files.
+- ZIP integrity check.
+
+Not performed:
+- Live Firebase / Netlify integration test.
+- Firestore Rules Emulator test (Firebase CLI/emulator not available in this runtime).
+- Production deployment.
+
+Recommended next step:
+- Review and run the Firestore Rules test matrix in a Firebase Emulator before adding
+  "firestore": {"rules": "firestore.rules"} to firebase.json or deploying Rules.
