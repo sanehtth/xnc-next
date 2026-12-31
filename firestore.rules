@@ -343,6 +343,25 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    // ============================================================
+    // XNC PRIVATE CHAT — participants can read only their own
+    // conversation and message stream. Writes are callable-only.
+    // ============================================================
+    match /conversations/{conversationId} {
+      allow get, list: if signedIn()
+        && request.auth.uid in resource.data.participantUids;
+      allow create, update, delete: if false;
+
+      match /messages/{messageId} {
+        function isConversationParticipant() {
+          return signedIn()
+            && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids;
+        }
+        allow get, list: if isConversationParticipant();
+        allow create, update, delete: if false;
+      }
+    }
+
 
     // ============================================================
     // REGISTRIES — published records for active members; management

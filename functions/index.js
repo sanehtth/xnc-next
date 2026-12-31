@@ -1964,6 +1964,83 @@ async function requireActiveSocialMember(request) {
   return { auth, profile: p };
 }
 
+
+// ============================================================
+// XNC PRIVATE CHAT MVP — server-authoritative message creation.
+// Only active members who are already mutual friends can exchange
+// text messages. Message reads are governed by Firestore Rules.
+// ============================================================
+exports.xncChat = onCall({ region: REGION, maxInstances: 10 }, async request => {
+  const { auth } = await requireActiveSocialMember(request);
+  const uid = auth.uid;
+  const action = cleanString(request.data?.action, 24);
+  if (action !== 'send') throw new HttpsError('invalid-argument', 'Thao tác Chat không được hỗ trợ.');
+  const targetUid = cleanString(request.data?.targetUid, 128);
+  const body = cleanString(request.data?.text, 2000);
+  if (!targetUid || targetUid === uid) throw new HttpsError('invalid-argument', 'Người nhận không hợp lệ.');
+  if (!body || !body.trim()) throw new HttpsError('invalid-argument', 'Tin nhắn không được để trống.');
+  if (body.length > 2000) throw new HttpsError('invalid-argument', 'Tin nhắn tối đa 2.000 ký tự.');
+
+  const targetProfile = await profile(targetUid);
+  const targetRole = String(targetProfile.role || targetProfile.membership?.role || '').toLowerCase();
+  const targetStatus = String(targetProfile.status || targetProfile.membership?.status || '').toLowerCase();
+  if (!['approved', 'normal'].includes(targetStatus) ||
+      !['member', 'contributor', 'creator', 'ceo', 'admin', 'founder'].includes(targetRole)) {
+    throw new HttpsError('not-found', 'Không tìm thấy thành viên đang hoạt động.');
+  }
+
+  const [a, b, blockedA, blockedB] = await Promise.all([
+    db.doc(`friendships/${uid}/contacts/${targetUid}`).get(),
+    db.doc(`friendships/${targetUid}/contacts/${uid}`).get(),
+    db.doc(`userBlocks/${uid}/users/${targetUid}`).get(),
+    db.doc(`userBlocks/${targetUid}/users/${uid}`).get()
+  ]);
+  if (!a.exists || !b.exists) throw new HttpsError('permission-denied', 'Chỉ bạn bè đã kết nối hai chiều mới có thể nhắn tin.');
+  if (blockedA.exists || blockedB.exists) throw new HttpsError('permission-denied', 'Không thể nhắn tin với tài khoản này.');
+
+  const participantUids = [uid, targetUid].sort();
+  const conversationId = participantUids.map(v => v.replace(/[^a-zA-Z0-9_-]/g, '_')).join('__');
+  const conversationRef = db.doc(`conversations/${conversationId}`);
+  const messageRef = conversationRef.collection('messages').doc();
+  const now = Date.now();
+
+  await db.runTransaction(async tx => {
+    const conversationSnap = await tx.get(conversationRef);
+    if (conversationSnap.exists) {
+      const old = conversationSnap.data();
+      if (!Array.isArray(old.participantUids) ||
+          old.participantUids.length !== 2 ||
+          !participantUids.every(v => old.participantUids.includes(v))) {
+        throw new HttpsError('permission-denied', 'Cuộc hội thoại không hợp lệ.');
+      }
+      const lastSentAt = Number(old.lastSentAtMs || 0);
+      if (now - lastSentAt < 700) throw new HttpsError('resource-exhausted', 'Bạn gửi quá nhanh. Hãy chờ một chút.');
+      tx.update(conversationRef, {
+        lastMessage: body,
+        lastSenderUid: uid,
+        lastSentAtMs: now,
+        updatedAt: FieldValue.serverTimestamp()
+      });
+    } else {
+      tx.set(conversationRef, {
+        participantUids,
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+        lastMessage: body,
+        lastSenderUid: uid,
+        lastSentAtMs: now
+      });
+    }
+    tx.set(messageRef, {
+      senderUid: uid,
+      recipientUid: targetUid,
+      text: body,
+      createdAt: FieldValue.serverTimestamp()
+    });
+  });
+  return { success: true, conversationId, messageId: messageRef.id };
+});
+
 exports.xncFriends = onCall({ region: REGION, maxInstances: 10 }, async request => {
   const { auth } = await requireActiveSocialMember(request);
   const action = cleanString(request.data?.action, 32);

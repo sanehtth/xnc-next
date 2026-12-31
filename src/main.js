@@ -1,6 +1,6 @@
 import {
   auth, googleProvider, onAuthStateChanged, signInWithPopup, signOut,
-  functions, httpsCallable, db, doc, getDoc, collection, getDocs, query, where,
+  functions, httpsCallable, db, doc, getDoc, collection, getDocs, query, where, onSnapshot, orderBy, limit,
 } from "./firebase/client.js";
 import { readExistingProfile, resolveRole } from "./core/profile.js";
 
@@ -84,13 +84,13 @@ function setupSocialSpace() {
               <div class="chat-welcome-icon">✉</div>
               <h4>Không gian trò chuyện của XNC</h4>
               <p>Chọn một người bạn ở danh sách bên trái để mở hội thoại.</p>
-              <span class="chat-backend-note">Chức năng gửi và nhận tin nhắn sẽ được bật sau khi hoàn thiện Chat backend.</span>
+              <span class="chat-backend-note">Tin nhắn riêng tư chỉ dành cho bạn bè đã kết nối.</span>
             </div>
           </div>
           <div class="xnc-chat-composer">
-            <button class="chat-attach-button" type="button" disabled aria-label="Đính kèm tệp">＋</button>
-            <input id="chat-message-input" type="text" placeholder="Tin nhắn sẽ khả dụng khi Chat được kích hoạt…" disabled aria-label="Nội dung tin nhắn">
-            <button class="chat-send-button" type="button" disabled>Gửi</button>
+            <span class="chat-attach-button" aria-hidden="true" title="Đính kèm sẽ bổ sung ở giai đoạn sau">＋</span>
+            <input id="chat-message-input" type="text" maxlength="2000" placeholder="Nhập tin nhắn…" disabled aria-label="Nội dung tin nhắn">
+            <button class="chat-send-button" id="chat-send-button" type="button" disabled>Gửi</button>
           </div>
           <div class="chat-composer-caption">Tin nhắn cá nhân · Chỉ dành cho bạn bè đã kết nối</div>
         </section>
@@ -137,6 +137,22 @@ function setupSocialSpace() {
   };
   let chatFriends = [];
   let selectedChatFriend = null;
+  let stopChatListener = null;
+  const renderChatMessages = snapshot => {
+    const host = $("chat-thread");
+    if (!host) return;
+    if (snapshot.empty) {
+      host.innerHTML = `<div class="chat-welcome"><div class="chat-welcome-icon">✉</div><h4>Chưa có tin nhắn</h4><p>Hãy gửi lời chào đầu tiên để bắt đầu cuộc trò chuyện.</p></div>`;
+      return;
+    }
+    host.innerHTML = `<div class="chat-message-list">${snapshot.docs.map(docSnap => {
+      const item = docSnap.data();
+      const mine = item.senderUid === currentUser?.uid;
+      const time = item.createdAt?.toDate ? item.createdAt.toDate().toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" }) : "";
+      return `<div class="chat-message-row ${mine ? "mine" : "theirs"}"><div class="chat-message-bubble">${esc(item.text || "")}</div><small>${mine ? "Bạn" : esc(selectedChatFriend?.displayName || "Bạn bè")} · ${esc(time)}</small></div>`;
+    }).join("")}</div>`;
+    host.scrollTop = host.scrollHeight;
+  };
   const renderChatContacts = (friends, filter = "") => {
     chatFriends = friends || [];
     const host = $("chat-contact-list");
@@ -152,19 +168,54 @@ function setupSocialSpace() {
   };
   const selectChatFriend = uid => {
     selectedChatFriend = chatFriends.find(friend => friend.uid === uid) || null;
+    if (stopChatListener) { stopChatListener(); stopChatListener = null; }
     renderChatContacts(chatFriends, $("chat-contact-filter")?.value || "");
     $("chat-current-name").textContent = selectedChatFriend?.displayName || "Chọn một người bạn";
     $("chat-current-idm").textContent = selectedChatFriend?.idm || "Để xem không gian hội thoại";
     $("chat-current-avatar").textContent = selectedChatFriend ? (selectedChatFriend.displayName || "X").trim().slice(0,1).toUpperCase() : "✦";
-    $("chat-thread").innerHTML = selectedChatFriend
-      ? `<div class="chat-welcome"><div class="chat-welcome-icon">✧</div><h4>Hội thoại với ${esc(selectedChatFriend.displayName)}</h4><p>Đã chọn bạn bè. Lịch sử và gửi nhận tin nhắn sẽ xuất hiện khi Chat backend được kích hoạt.</p><span class="chat-backend-note">Chưa có tin nhắn nào được gửi hoặc lưu trong phiên bản này.</span></div>`
-      : `<div class="chat-welcome"><div class="chat-welcome-icon">✉</div><h4>Không gian trò chuyện của XNC</h4><p>Chọn một người bạn ở danh sách bên trái để mở hội thoại.</p><span class="chat-backend-note">Chức năng gửi và nhận tin nhắn sẽ được bật sau khi hoàn thiện Chat backend.</span></div>`;
+    const input = $("chat-message-input");
+    const send = $("chat-send-button");
+    const enabled = Boolean(selectedChatFriend && currentUser);
+    input.disabled = !enabled;
+    send.disabled = !enabled;
+    if (!selectedChatFriend || !currentUser) {
+      $("chat-thread").innerHTML = `<div class="chat-welcome"><div class="chat-welcome-icon">✉</div><h4>Không gian trò chuyện của XNC</h4><p>Chọn một người bạn ở danh sách bên trái để mở hội thoại.</p></div>`;
+      return;
+    }
+    $("chat-thread").innerHTML = `<div class="chat-welcome"><div class="chat-welcome-icon">✧</div><h4>Đang tải hội thoại…</h4><p>Lịch sử tin nhắn được đồng bộ từ Firebase.</p></div>`;
+    const conversationId = [currentUser.uid, selectedChatFriend.uid].sort().map(v => v.replace(/[^a-zA-Z0-9_-]/g, "_")).join("__");
+    const messages = query(collection(db, "conversations", conversationId, "messages"), orderBy("createdAt", "asc"), limit(100));
+    stopChatListener = onSnapshot(messages, renderChatMessages, error => {
+      console.error("XNC chat listener:", error);
+      $("chat-thread").innerHTML = `<div class="chat-welcome"><h4>Không tải được hội thoại</h4><p>${esc(error.message || error.code || "Lỗi quyền truy cập")}</p></div>`;
+    });
   };
   $("chat-contact-list")?.addEventListener("click", event => {
     const contact = event.target.closest("[data-chat-contact]");
     if (contact) selectChatFriend(contact.dataset.chatContact);
   });
   $("chat-contact-filter")?.addEventListener("input", event => renderChatContacts(chatFriends, event.target.value));
+
+  const sendChatMessage = async () => {
+    const input = $("chat-message-input");
+    const button = $("chat-send-button");
+    const text = input?.value.trim() || "";
+    if (!selectedChatFriend || !currentUser || !text) return;
+    button.disabled = true;
+    try {
+      await (await callable("xncChat")({ action: "send", targetUid: selectedChatFriend.uid, text })).data;
+      input.value = "";
+    } catch (error) {
+      toast(error.message || error.code || "Không gửi được tin nhắn.");
+    } finally {
+      button.disabled = !selectedChatFriend || !currentUser;
+      input.focus();
+    }
+  };
+  $("chat-send-button")?.addEventListener("click", sendChatMessage);
+  $("chat-message-input")?.addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); sendChatMessage(); }
+  });
 
   const refresh = async () => {
     if (!currentUser) { status.textContent = "Vui lòng đăng nhập"; return; }
