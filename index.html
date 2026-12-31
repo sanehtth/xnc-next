@@ -56,6 +56,18 @@
 
       <section class="area-section" id="experience-area" data-tab-panel="experience">
         <div class="section-heading"><div><span class="section-kicker">01 / COMMUNITY</span><h2>XNC Experience</h2><p>Không gian dành cho thành viên và cộng đồng.</p></div><span class="area-index">01</span></div>
+        <section class="member-join-card" id="member-join-card" aria-live="polite">
+          <div class="member-join-copy">
+            <span class="section-kicker">XNC MEMBERSHIP</span>
+            <h3 id="member-join-title">Đăng ký trở thành thành viên XNC</h3>
+            <p id="member-join-description">Đăng nhập để gửi yêu cầu tham gia cộng đồng Xóm Ngàn Chuyện. Yêu cầu sẽ được Admin xem xét trước khi kích hoạt quyền Member.</p>
+          </div>
+          <div class="member-join-actions" id="member-join-actions">
+            <label class="member-confirm"><input type="checkbox" id="youtube-confirm" /> <span>Tôi xác nhận đã đăng ký theo dõi kênh YouTube Xóm Ngàn Chuyện.</span></label>
+            <button class="button button-primary" id="submit-member-request" disabled>Gửi yêu cầu đăng ký</button>
+          </div>
+          <p class="member-join-feedback" id="member-join-feedback">Trạng thái đăng ký: chưa kiểm tra.</p>
+        </section>
         <div class="module-grid">
           <article class="module-card experience-card"><span class="module-icon">✦</span><h3>Member Space</h3><p>Hồ sơ, cấp độ và hoạt động thành viên.</p><span class="module-state">Foundation · Đang xây dựng</span></article>
           <article class="module-card experience-card"><span class="module-icon">◎</span><h3>Missions & Rewards</h3><p>Nhiệm vụ, XP, Level và Coin.</p><span class="module-state">Foundation · Đang xây dựng</span></article>
@@ -81,6 +93,14 @@
           <div class="admin-actions"><button id="refresh-accounts" class="button button-outline">Làm mới danh sách</button><button id="initialize-accounts" class="button button-primary">Khởi tạo hồ sơ còn thiếu</button></div>
         </div>
         <div class="admin-help">Quy tắc khởi tạo mặc định: sane.htth@gmail.com → admin; test@gmail.com → guest; các tài khoản còn lại chưa có hồ sơ → member. Hồ sơ đã có trong memberRequests sẽ được giữ nguyên.</div>
+        <section class="member-review-panel" aria-labelledby="member-review-title">
+          <div class="member-review-heading">
+            <div><span class="section-kicker">MEMBERSHIP GOVERNANCE</span><h3 id="member-review-title">Yêu cầu đăng ký thành viên</h3><p id="member-request-count">Chưa tải yêu cầu.</p></div>
+            <button id="refresh-member-requests" class="button button-outline">Làm mới yêu cầu</button>
+          </div>
+          <div class="account-table-wrap"><table class="account-table member-request-table"><thead><tr><th>Người đăng ký</th><th>Email</th><th>Ngày gửi</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody id="member-request-table-body"><tr><td colspan="5" class="table-empty">Chưa tải danh sách yêu cầu.</td></tr></tbody></table></div>
+          <p id="member-request-result" class="profile-message" aria-live="polite">Yêu cầu đăng ký được xử lý qua Cloud Functions có kiểm tra quyền Admin.</p>
+        </section>
         <div class="account-table-wrap"><table class="account-table"><thead><tr><th>Tài khoản</th><th>Nguồn hồ sơ</th><th>Vai trò</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody id="account-table-body"><tr><td colspan="5" class="table-empty">Nhấn “Làm mới danh sách” để tải tài khoản.</td></tr></tbody></table></div>
         <p id="admin-result" class="profile-message" aria-live="polite">Chức năng quản trị chỉ hoạt động với tài khoản Admin đã được xác thực ở máy chủ.</p>
       <section class="profile-panel">

@@ -273,7 +273,7 @@ exports.reviewApprovalRequest = onCall({ region: REGION }, async request => {
 // ============================================================
 // XNC MEMBER REGISTRATION STATUS — read-only callable for the homepage.
 // Google sign-in alone never creates a memberRequests profile.
-exports.checkMemberStatus = onCall({ region: REGION, cors: ["https://xom1000chuyen.netlify.app"] }, async request => {
+exports.checkMemberStatus = onCall({ region: REGION, cors: ["https://xom1000chuyen.netlify.app", "https://xomnc.netlify.app"] }, async request => {
   const auth = requireAuth(request);
   const uid = auth.uid;
   const [profileSnap, queueSnap] = await Promise.all([

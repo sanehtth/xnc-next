@@ -14,6 +14,8 @@ const STATUSES = ["none", "pending", "approved", "rejected", "blocked"];
 let toastTimer;
 let accountCache = [];
 let isAdmin = false;
+let currentUser = null;
+let memberRequestState = "signed_out";
 
 function toast(message) {
   const el = $("toast");
@@ -66,7 +68,87 @@ function showAdminAccess(enabled) {
     setActiveArea("experience");
   }
 }
+function renderMemberJoinState(state, details = {}) {
+  memberRequestState = state;
+  const title = $("member-join-title");
+  const description = $("member-join-description");
+  const feedback = $("member-join-feedback");
+  const actions = $("member-join-actions");
+  const checkbox = $("youtube-confirm");
+  const submit = $("submit-member-request");
+  if (!title || !description || !feedback || !actions || !checkbox || !submit) return;
+  actions.classList.toggle("hidden", state === "signed_out" || state === "member" || state === "pending");
+  checkbox.checked = false;
+  submit.disabled = true;
+  if (state === "signed_out") {
+    title.textContent = "Đăng ký trở thành thành viên XNC";
+    description.textContent = "Đăng nhập để gửi yêu cầu tham gia cộng đồng Xóm Ngàn Chuyện.";
+    feedback.textContent = "Vui lòng đăng nhập trước khi đăng ký.";
+  } else if (state === "member") {
+    title.textContent = "Bạn đã là thành viên XNC";
+    description.textContent = `Mã thành viên: ${details.member?.idm || "Đã được cấp"}. Các quyền Member đã được kích hoạt.`;
+    feedback.textContent = `Trạng thái: ${details.member?.role || "member"} · approved.`;
+  } else if (state === "pending") {
+    title.textContent = "Yêu cầu đang chờ Admin duyệt";
+    description.textContent = "XNC đã nhận yêu cầu đăng ký. Bạn chưa được cấp quyền Member cho đến khi Admin phê duyệt.";
+    feedback.textContent = "Trạng thái đăng ký: pending.";
+  } else if (state === "rejected") {
+    title.textContent = "Yêu cầu đăng ký chưa được duyệt";
+    description.textContent = details.reviewNote ? `Ghi chú từ Admin: ${details.reviewNote}` : "Bạn có thể gửi lại yêu cầu đăng ký để Admin xem xét.";
+    feedback.textContent = "Trạng thái đăng ký: rejected.";
+    actions.classList.remove("hidden");
+  } else {
+    title.textContent = "Đăng ký trở thành thành viên XNC";
+    description.textContent = "Xác nhận đã theo dõi kênh YouTube Xóm Ngàn Chuyện rồi gửi yêu cầu. Admin sẽ duyệt trước khi cấp quyền.";
+    feedback.textContent = "Trạng thái đăng ký: chưa đăng ký.";
+    actions.classList.remove("hidden");
+  }
+}
+
+async function refreshMemberJoinState() {
+  if (!currentUser) return renderMemberJoinState("signed_out");
+  try {
+    const result = await callable("checkMemberStatus")();
+    renderMemberJoinState(result.data.state, result.data);
+  } catch (error) {
+    console.error("Member status check failed:", error);
+    renderMemberJoinState("error");
+    $("member-join-feedback").textContent = `Không kiểm tra được trạng thái: ${error.code || error.message}`;
+  }
+}
+
+async function loadMemberJoinRequests() {
+  if (!isAdmin) return;
+  const body = $("member-request-table-body");
+  $("refresh-member-requests").disabled = true;
+  $("member-request-count").textContent = "Đang tải yêu cầu…";
+  try {
+    const result = await callable("getPendingMemberJoinRequests")();
+    const requests = result.data.requests || [];
+    $("member-request-count").textContent = `${requests.length} yêu cầu đang chờ duyệt` ;
+    if (!requests.length) {
+      body.innerHTML = '<tr><td colspan="5" class="table-empty">Hiện không có yêu cầu đăng ký chờ duyệt.</td></tr>';
+      return;
+    }
+    body.innerHTML = requests.map(item => `<tr data-uid="${escapeHTML(item.uid)}">
+      <td><div class="account-primary">${escapeHTML(item.displayName || "Chưa có tên")}</div><div class="account-secondary">UID: ${escapeHTML(item.uid)}</div></td>
+      <td>${escapeHTML(item.email || "—")}</td>
+      <td>${item.submittedAt ? new Date(item.submittedAt).toLocaleString("vi-VN") : "—"}</td>
+      <td><span class="account-flag">pending</span></td>
+      <td><div class="review-actions"><button class="button button-primary approve-member" type="button">Duyệt</button><button class="button button-outline reject-member" type="button">Từ chối</button></div></td>
+    </tr>`).join("");
+    $("member-request-result").textContent = "Danh sách yêu cầu được tải từ memberJoinRequests.";
+  } catch (error) {
+    console.error(error);
+    $("member-request-count").textContent = "Không tải được yêu cầu";
+    $("member-request-result").textContent = `Lỗi: ${error.code || error.message}`;
+    body.innerHTML = '<tr><td colspan="5" class="table-empty">Không thể tải danh sách yêu cầu.</td></tr>';
+  } finally { $("refresh-member-requests").disabled = false; }
+}
+
 function showSignedOut() {
+  currentUser = null;
+  renderMemberJoinState("signed_out");
   showAdminAccess(false);
   loginButton.classList.remove("hidden");
   $("account-chip").classList.add("hidden");
@@ -82,6 +164,7 @@ function showSignedOut() {
 }
 
 async function showSignedIn(user) {
+  currentUser = user;
   loginButton.classList.add("hidden");
   $("account-chip").classList.remove("hidden");
   $("user-avatar").src = user.photoURL || "";
@@ -122,6 +205,8 @@ async function showSignedIn(user) {
     const tokenResult = await user.getIdTokenResult();
     showAdminAccess((String(user.email || "").toLowerCase() === BOOTSTRAP_ADMIN_EMAIL && user.emailVerified) || tokenResult.claims.xncAdmin === true);
   }
+  await refreshMemberJoinState();
+  if (isAdmin) await loadMemberJoinRequests();
 }
 
 function defaultRoleFor(account) {
@@ -183,6 +268,51 @@ loginButton.addEventListener("click", async () => {
 logoutButton.addEventListener("click", async () => {
   try { await signOut(auth); toast("Đã đăng xuất."); }
   catch (error) { toast(`Đăng xuất thất bại: ${error.message}`); }
+});
+
+$("youtube-confirm").addEventListener("change", event => {
+  $("submit-member-request").disabled = !event.target.checked;
+});
+$("submit-member-request").addEventListener("click", async () => {
+  if (!currentUser) return toast("Vui lòng đăng nhập trước.");
+  if (!$("youtube-confirm").checked) return toast("Vui lòng xác nhận đăng ký theo dõi kênh YouTube.");
+  const button = $("submit-member-request");
+  button.disabled = true;
+  try {
+    const result = await callable("submitMemberRequest")({ youtubeSubscribedConfirmed: true });
+    toast(result.data.message || "Đã gửi yêu cầu đăng ký.");
+    await refreshMemberJoinState();
+  } catch (error) {
+    console.error(error);
+    toast(`Không gửi được yêu cầu: ${error.code || error.message}`);
+    button.disabled = false;
+  }
+});
+$("refresh-member-requests").addEventListener("click", loadMemberJoinRequests);
+$("member-request-table-body").addEventListener("click", async event => {
+  const approve = event.target.closest(".approve-member");
+  const reject = event.target.closest(".reject-member");
+  const button = approve || reject;
+  if (!button) return;
+  const row = button.closest("tr");
+  const uid = row?.dataset.uid;
+  if (!uid) return;
+  const decision = approve ? "approve" : "reject";
+  const note = decision === "reject" ? (window.prompt("Ghi chú từ chối (không bắt buộc):", "") || "") : "";
+  if (decision === "reject" && !window.confirm("Xác nhận từ chối yêu cầu đăng ký này?")) return;
+  if (decision === "approve" && !window.confirm("Xác nhận duyệt và cấp quyền Member cho tài khoản này?")) return;
+  button.disabled = true;
+  try {
+    const result = await callable("reviewMemberJoinRequest")({ uid, decision, note });
+    $("member-request-result").textContent = result.data.message || "Đã xử lý yêu cầu.";
+    toast(result.data.message || "Đã xử lý yêu cầu.");
+    await Promise.all([loadMemberJoinRequests(), loadAccounts()]);
+  } catch (error) {
+    console.error(error);
+    $("member-request-result").textContent = `Xử lý thất bại: ${error.code || error.message}`;
+    toast("Không thể xử lý yêu cầu đăng ký.");
+    button.disabled = false;
+  }
 });
 
 $("refresh-accounts").addEventListener("click", loadAccounts);
@@ -248,7 +378,7 @@ document.querySelectorAll("[data-area]").forEach(button => {
     const area = button.dataset.area;
     if (area === "admin" && !isAdmin) return toast("Bạn không có quyền truy cập Admin.");
     setActiveArea(area);
-    if (area === "admin" && isAdmin && !accountCache.length) loadAccounts();
+    if (area === "admin" && isAdmin) { if (!accountCache.length) loadAccounts(); loadMemberJoinRequests(); }
   });
 });
 
@@ -270,7 +400,7 @@ document.querySelectorAll(".nav-item").forEach(tab => {
     const nextTab = visibleTabs[nextIndex];
     nextTab.focus();
     setActiveArea(nextTab.dataset.area);
-    if (nextTab.dataset.area === "admin" && isAdmin && !accountCache.length) loadAccounts();
+    if (nextTab.dataset.area === "admin" && isAdmin) { if (!accountCache.length) loadAccounts(); loadMemberJoinRequests(); }
   });
 });
 
