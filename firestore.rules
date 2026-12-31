@@ -357,6 +357,12 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    // IDM registry is backend-owned. Admin SDK callable Functions manage it;
+    // browser clients cannot read or mutate registry entries directly.
+    match /idmRegistry/{idm} {
+      allow read, write: if false;
+    }
+
     // Explicit default deny. New collections must receive an audited rule.
     match /{document=**} {
       allow read, write: if false;

@@ -404,6 +404,55 @@ document.querySelectorAll(".nav-item").forEach(tab => {
   });
 });
 
+
+let missingIdmAudit = [];
+async function checkMissingIdm() {
+  if (!isAdmin) return;
+  const checkButton = $("check-missing-idm");
+  const backfillButton = $("backfill-missing-idm");
+  const host = $("idm-audit-results");
+  checkButton.disabled = true;
+  backfillButton.disabled = true;
+  host.textContent = "Đang kiểm tra các Member đã duyệt chưa có IDM…";
+  try {
+    const result = await callable("checkApprovedMembersMissingIdm")();
+    missingIdmAudit = result.data.members || [];
+    $("idm-audit-summary").textContent = `${result.data.totalApproved || 0} hồ sơ đã duyệt · ${missingIdmAudit.length} hồ sơ chưa có IDM.`;
+    if (!missingIdmAudit.length) {
+      host.textContent = "Không có hồ sơ thiếu IDM. Mọi mã XNC hiện có đang được khóa và giữ nguyên.";
+      return;
+    }
+    host.innerHTML = `<div class="account-table-wrap"><table class="account-table"><thead><tr><th>Thành viên</th><th>Email</th><th>UID</th></tr></thead><tbody>${missingIdmAudit.map(item => `<tr><td>${escapeHTML(item.displayName)}</td><td>${escapeHTML(item.email || "—")}</td><td>${escapeHTML(item.uid)}</td></tr>`).join("")}</tbody></table></div>`;
+    backfillButton.disabled = false;
+  } catch (error) {
+    host.textContent = `Không kiểm tra được IDM: ${error.code || error.message}`;
+  } finally {
+    checkButton.disabled = false;
+  }
+}
+$("check-missing-idm")?.addEventListener("click", checkMissingIdm);
+$("backfill-missing-idm")?.addEventListener("click", async event => {
+  if (!isAdmin || !missingIdmAudit.length) return;
+  const confirmed = window.confirm(`Sẽ cấp IDM cho ${missingIdmAudit.length} hồ sơ đã duyệt đang thiếu mã. Mọi mã bắt đầu bằng XNC được khóa vĩnh viễn và không bị thay đổi. Chỉ hồ sơ chưa có mã mới được cấp. Tiếp tục?`);
+  if (!confirmed) return;
+  const button = event.currentTarget;
+  button.disabled = true;
+  $("check-missing-idm").disabled = true;
+  $("idm-audit-results").textContent = "Đang cấp IDM cho các hồ sơ còn thiếu…";
+  try {
+    const result = await callable("backfillMissingMemberIdm")();
+    $("idm-audit-results").textContent = `Hoàn tất: đã cấp ${result.data.created || 0} IDM; bỏ qua ${result.data.skipped || 0} hồ sơ. Đang kiểm tra lại…`;
+    await checkMissingIdm();
+    await loadAccounts();
+    toast(`Đã cấp ${result.data.created || 0} IDM mới.`);
+  } catch (error) {
+    $("idm-audit-results").textContent = `Không hoàn tất: ${error.code || error.message}`;
+    button.disabled = false;
+  } finally {
+    $("check-missing-idm").disabled = false;
+  }
+});
+
 let initialArea = "experience";
 try {
   const savedArea = localStorage.getItem(AREA_STORAGE_KEY);

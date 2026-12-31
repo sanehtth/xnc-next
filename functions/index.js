@@ -34,6 +34,19 @@ function cleanString(value, max = 160) {
   return String(value ?? '').trim().slice(0, max);
 }
 
+// IDM lock policy: once any canonical/legacy IDM field contains an XNC-prefixed
+// value, treat that identity as permanently issued. Never replace it.
+function getExistingIdm(data = {}) {
+  const values = [data.idm, data.joinCode, data.joincode]
+    .map(value => cleanString(value, 64))
+    .filter(Boolean);
+  return values.find(value => /^XNC/i.test(value)) || values[0] || '';
+}
+function hasLockedXncIdm(data = {}) {
+  return [data.idm, data.joinCode, data.joincode]
+    .some(value => /^XNC/i.test(cleanString(value, 64)));
+}
+
 // Generate a unique XNC Member ID (IDM) using a Firestore daily counter.
 // Format: XNC + YYYYMMDD (Vietnam date) + 8-digit sequence.
 function memberIdmDateKey(date = new Date()) {
@@ -93,6 +106,98 @@ exports.checkApprovedMembers = onCall({ region: REGION }, async request => {
   return { totalApproved: snap.size, needsUpdate: members.length, members };
 });
 
+
+// IDM-only audit: an existing idm/joinCode/joincode is treated as already issued.
+exports.checkApprovedMembersMissingIdm = onCall({ region: REGION }, async request => {
+  await requireAdmin(request);
+  const snap = await db.collection('memberRequests').where('status', '==', 'approved').limit(500).get();
+  const members = snap.docs.filter(doc => {
+    const data = doc.data();
+    return !getExistingIdm(data);
+  }).map(doc => {
+    const data = doc.data();
+    return {
+      uid: doc.id,
+      displayName: data.displayName || data.nickname || data.name || 'Chưa có tên',
+      email: data.email || '',
+      role: data.role || 'member',
+      status: data.status || 'approved'
+    };
+  });
+  return { totalApproved: snap.size, missingIdm: members.length, members };
+});
+
+// Backfill ONLY the IDM field for approved profiles that have no IDM at all.
+// Existing IDM values (including legacy joinCode/joincode) are never overwritten.
+exports.backfillMissingMemberIdm = onCall({ region: REGION, timeoutSeconds: 540, memory: '512MiB' }, async request => {
+  const auth = await requireAdmin(request);
+  const snap = await db.collection('memberRequests').where('status', '==', 'approved').limit(500).get();
+  let created = 0;
+  let skipped = 0;
+  const results = [];
+  for (const doc of snap.docs) {
+    try {
+      const outcome = await db.runTransaction(async tx => {
+        const profileRef = db.doc(`memberRequests/${doc.id}`);
+        const currentSnap = await tx.get(profileRef);
+        if (!currentSnap.exists) return { state: 'skipped', reason: 'profile_missing' };
+        const current = currentSnap.data();
+        if (String(current.status || '').toLowerCase() !== 'approved') return { state: 'skipped', reason: 'not_approved' };
+
+        const existingIdm = getExistingIdm(current);
+        if (hasLockedXncIdm(current)) return { state: 'skipped', reason: 'xnc_idm_locked', idm: existingIdm };
+        if (existingIdm) return { state: 'skipped', reason: 'already_has_idm', idm: existingIdm };
+
+        const dateKey = memberIdmDateKey();
+        const counterRef = db.doc(`memberIdmCounters/${dateKey}`);
+        const counterSnap = await tx.get(counterRef);
+        let sequence = Number(counterSnap.exists ? counterSnap.data().lastSequence || 0 : 0);
+        let candidate = '';
+        let registryRef = null;
+        let registrySnap = null;
+
+        // Registry check protects newly issued IDs; the shared counter remains
+        // compatible with the existing approval-time IDM generator.
+        for (let attempt = 0; attempt < 20; attempt++) {
+          sequence += 1;
+          if (!Number.isSafeInteger(sequence) || sequence < 1) {
+            throw new HttpsError('failed-precondition', 'Bộ đếm IDM không hợp lệ.');
+          }
+          candidate = formatMemberIdm(dateKey, sequence);
+          registryRef = db.doc(`idmRegistry/${candidate}`);
+          registrySnap = await tx.get(registryRef);
+          if (!registrySnap.exists) break;
+          candidate = '';
+        }
+        if (!candidate || !registryRef) {
+          throw new HttpsError('resource-exhausted', 'Không tìm được mã IDM khả dụng. Cần kiểm tra registry.');
+        }
+
+        const now = FieldValue.serverTimestamp();
+        tx.set(counterRef, { lastSequence: sequence, updatedAt: now }, { merge: true });
+        tx.create(registryRef, {
+          idm: candidate,
+          uid: doc.id,
+          status: 'active',
+          source: 'admin_backfill',
+          issuedAt: now,
+          issuedBy: auth.uid
+        });
+        tx.update(profileRef, { idm: candidate });
+        return { state: 'created', idm: candidate };
+      });
+
+      if (outcome.state === 'created') created++;
+      else skipped++;
+      results.push({ uid: doc.id, ok: true, ...outcome });
+    } catch (error) {
+      skipped++;
+      results.push({ uid: doc.id, ok: false, error: String(error?.message || error) });
+    }
+  }
+  return { ok: true, totalApproved: snap.size, created, skipped, results, createdBy: auth.uid };
+});
+
 exports.backfillApprovedMembers = onCall({ region: REGION, timeoutSeconds: 540, memory: '512MiB' }, async request => {
   const auth = await requireAdmin(request);
   const snap = await db.collection('memberRequests').where('status', '==', 'approved').limit(500).get();
@@ -109,8 +214,11 @@ exports.backfillApprovedMembers = onCall({ region: REGION, timeoutSeconds: 540, 
         if (String(old.status || '').toLowerCase() !== 'approved') return false;
         const patch = {};
         const now = FieldValue.serverTimestamp();
-        const idm = cleanString(old.idm || old.joinCode || old.joincode, 64);
-        if (!idm) {
+        const idm = getExistingIdm(old);
+        // XNC-prefixed IDM is locked; this routine must never generate a replacement.
+        if (hasLockedXncIdm(old)) {
+          // Continue filling unrelated missing profile fields, but do not touch IDM aliases.
+        } else if (!idm) {
           const dateKey = memberIdmDateKey();
           const counterRef = db.doc(`memberIdmCounters/${dateKey}`);
           const counterSnap = await tx.get(counterRef);
@@ -386,8 +494,8 @@ exports.reviewMemberJoinRequest = onCall({ region: REGION }, async request => {
       const oldTraits = old.traits && typeof old.traits === 'object' ? old.traits : {};
       const oldTimes = old.times && typeof old.times === 'object' ? old.times : {};
 
-      // Keep an existing IDM. Migrate legacy joinCode/joincode into canonical `idm`.
-      let idm = cleanString(old.idm || old.joinCode || old.joincode, 64);
+      // Keep and lock any existing XNC-prefixed IDM. Migrate legacy joinCode/joincode into canonical `idm`.
+      let idm = getExistingIdm(old);
       let counterRef = null;
       let counterSnap = null;
       let nextSequence = null;
@@ -400,6 +508,12 @@ exports.reviewMemberJoinRequest = onCall({ region: REGION }, async request => {
           throw new HttpsError('failed-precondition', 'Không thể tạo số thứ tự IDM hợp lệ.');
         }
         idm = formatMemberIdm(dateKey, nextSequence);
+      }
+
+      const idmRegistryRef = db.doc(`idmRegistry/${idm}`);
+      const idmRegistrySnap = await tx.get(idmRegistryRef);
+      if (idmRegistrySnap.exists && idmRegistrySnap.data().uid !== uid) {
+        throw new HttpsError('already-exists', 'IDM này đã được gắn với tài khoản khác. Cần kiểm tra registry trước khi duyệt.');
       }
 
       const now = FieldValue.serverTimestamp();
@@ -471,6 +585,12 @@ exports.reviewMemberJoinRequest = onCall({ region: REGION }, async request => {
           lastSequence: nextSequence,
           updatedAt: now
         }, { merge: true });
+      }
+      if (!idmRegistrySnap.exists) {
+        tx.create(idmRegistryRef, {
+          idm, uid, status: 'active', source: 'member_approval',
+          issuedAt: now, issuedBy: auth.uid
+        });
       }
       tx.set(profileRef, memberProfile, { merge: true });
     }
