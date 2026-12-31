@@ -175,6 +175,13 @@ async function autoApproveDueMemberRequests() {
           approvedAt: now, approvedBy: { uid: 'system_auto', email: 'system@xnc' },
           createdAt: old.createdAt || now, updatedAt: now
         };
+        // Keep a single canonical balance location; remove legacy duplicate containers.
+        if (old.stats && typeof old.stats === 'object') member.stats = FieldValue.delete();
+        if (old.adminIndicators && typeof old.adminIndicators === 'object' && Object.prototype.hasOwnProperty.call(old.adminIndicators, 'contributionPoints')) {
+          const cleanIndicators = { ...old.adminIndicators };
+          delete cleanIndicators.contributionPoints;
+          member.adminIndicators = Object.keys(cleanIndicators).length ? cleanIndicators : FieldValue.delete();
+        }
         if (!registrySnap.exists) tx.create(registryRef, { idm, uid, status: 'active', source: 'member_auto_approval', issuedAt: now, issuedBy: 'system_auto' });
         if (counterSnap) tx.set(counterRef, { lastSequence: sequence, updatedAt: now }, { merge: true });
         tx.set(memberRef, member, { merge: true });
@@ -208,7 +215,6 @@ function getMemberTemplateDefaults(roleValue = 'member', statusValue = 'pending'
     metrics: { fi: 0, pi: 0, piStar: 0 },
     traits: { competitiveness: 0, creativity: 0, perfectionism: 0, playfulness: 0, selfImprovement: 0, sociability: 0 },
     times: { CS: 0, GV: 0, TTF: 0 },
-    adminIndicators: { contributionPoints: 0 },
     lifecycle: { stage, approvalMode: 'auto_after_4h', autoApproveAfterHours: 4, idmImmutable: true }
   };
 }
@@ -339,8 +345,13 @@ exports.repairSelectedXncAccountProfiles = onCall({ region: REGION, timeoutSecon
       for (const [key, fallback] of Object.entries(balanceDefaults)) {
         if (isMissingMemberValue(member[key])) memberPatch[key] = !isMissingMemberValue(oldStats[key]) ? oldStats[key] : fallback;
       }
-      // Remove the deprecated duplicate container after values have been preserved at top level.
+      // Remove deprecated duplicate balances only after canonical top-level values are preserved.
       if (member.stats && typeof member.stats === 'object') memberPatch.stats = FieldValue.delete();
+      if (member.adminIndicators && typeof member.adminIndicators === 'object' && Object.prototype.hasOwnProperty.call(member.adminIndicators, 'contributionPoints')) {
+        const cleanIndicators = { ...member.adminIndicators };
+        delete cleanIndicators.contributionPoints;
+        memberPatch.adminIndicators = Object.keys(cleanIndicators).length ? cleanIndicators : FieldValue.delete();
+      }
       const behavior = userData.behavior && typeof userData.behavior === 'object' ? userData.behavior : {};
       const behaviorPatch = {};
       for (const [key, value] of Object.entries(INITIAL_BEHAVIOR_PROFILE)) {
@@ -837,6 +848,14 @@ exports.reviewMemberJoinRequest = onCall({ region: REGION }, async request => {
         createdAt: old.createdAt || now,
         updatedAt: now
       };
+
+      // Remove legacy duplicate balance fields from approved profiles.
+      if (old.stats && typeof old.stats === 'object') memberProfile.stats = FieldValue.delete();
+      if (old.adminIndicators && typeof old.adminIndicators === 'object' && Object.prototype.hasOwnProperty.call(old.adminIndicators, 'contributionPoints')) {
+        const cleanIndicators = { ...old.adminIndicators };
+        delete cleanIndicators.contributionPoints;
+        memberProfile.adminIndicators = Object.keys(cleanIndicators).length ? cleanIndicators : FieldValue.delete();
+      }
 
       if (counterRef) {
         tx.set(counterRef, {
@@ -1830,8 +1849,7 @@ exports.initializeXncAccountProfiles = onCall({ region: REGION, timeoutSeconds: 
             metrics: { fi: 0, pi: 0, piStar: 0 },
         traits: { competitiveness: 0, creativity: 0, perfectionism: 0, playfulness: 0, selfImprovement: 0, sociability: 0 },
         times: { CS: 0, GV: 0, TTF: 0 },
-        adminIndicators: { contributionPoints: 0 },
-        lifecycle: { stage, approvalMode: 'auto_after_4h', autoApproveAfterHours: 4, idmImmutable: true },
+            lifecycle: { stage, approvalMode: 'auto_after_4h', autoApproveAfterHours: 4, idmImmutable: true },
         source: 'xnc_member_template_v2'
       };
       // Existing values always win. Fill only absent fields and nested template members.
@@ -1843,8 +1861,13 @@ exports.initializeXncAccountProfiles = onCall({ region: REGION, timeoutSeconds: 
         }
       }
       if (old.stats && typeof old.stats === 'object') patch.stats = FieldValue.delete();
+      if (old.adminIndicators && typeof old.adminIndicators === 'object' && Object.prototype.hasOwnProperty.call(old.adminIndicators, 'contributionPoints')) {
+        const cleanIndicators = { ...old.adminIndicators };
+        delete cleanIndicators.contributionPoints;
+        patch.adminIndicators = Object.keys(cleanIndicators).length ? cleanIndicators : FieldValue.delete();
+      }
       for (const [key, value] of Object.entries(defaults)) {
-        if (key === 'permissions' || key === 'metrics' || key === 'traits' || key === 'times' || key === 'adminIndicators') {
+        if (key === 'permissions' || key === 'metrics' || key === 'traits' || key === 'times') {
           const current = old[key] && typeof old[key] === 'object' ? old[key] : {};
           const merged = key === 'metrics' ? normalizeMetricObject(current) : { ...value, ...current };
           if (!profileSnap.exists || !Object.keys(current).length || Object.keys(value).some(k => current[k] === undefined || current[k] === null || current[k] === '')) patch[key] = merged;

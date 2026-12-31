@@ -70,9 +70,6 @@
   },
   "updatedAt": null,
   "createdAt": null,
-  "adminIndicators": {
-    "contributionPoints": 0
-  },
   "lifecycle": {
     "stage": "member_pending",
     "approvalMode": "auto_after_4h",
@@ -103,7 +100,6 @@
       "level",
       "coin",
       "contributionPoints",
-      "stats",
       "metrics",
       "traits",
       "times",
