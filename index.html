@@ -88,14 +88,20 @@
 
       <section class="admin-panel hidden" id="admin-area" data-tab-panel="admin" aria-labelledby="admin-title">
         <div class="section-heading"><div><span class="section-kicker">03 / GOVERNANCE</span><h2 id="admin-title">XNC Admin · Quản lý tài khoản</h2><p>Quản lý tập trung hồ sơ, vai trò và trạng thái tài khoản trên cùng một hệ thống.</p></div><span class="area-index">03</span></div>
-        <div class="admin-toolbar">
+        <nav class="admin-section-nav" aria-label="Điều hướng quản trị">
+          <a href="#admin-overview">Tổng quan</a>
+          <a href="#admin-members">Thành viên</a>
+          <a href="#admin-approvals">Trung tâm duyệt</a>
+          <a href="#admin-integrity">Dữ liệu & IDM</a>
+        </nav>
+        <div class="admin-toolbar" id="admin-overview">
           <div><strong id="admin-count">Chưa tải danh sách</strong><p id="admin-note">Danh sách được lấy từ Firebase Authentication và đối chiếu với memberRequests, users.</p></div>
           <div class="admin-actions"><button id="refresh-accounts" class="button button-outline">Làm mới danh sách</button><button id="initialize-accounts" class="button button-primary">Khởi tạo hồ sơ còn thiếu</button></div>
         </div>
-        <div class="admin-help">Quy tắc khởi tạo mặc định: sane.htth@gmail.com → admin; test@gmail.com → guest; các tài khoản còn lại chưa có hồ sơ → member. Hồ sơ đã có sẽ không bị ghi đè; hệ thống chỉ bổ sung các trường còn thiếu theo member-template.json của XNC Main cũ, bao gồm stats, metrics, traits, times và permissions.</div>
-        <section class="member-review-panel" aria-labelledby="profile-audit-title">
+        <div class="admin-help">Quy tắc khởi tạo mặc định: sane.htth@gmail.com → admin; test@gmail.com → guest; các tài khoản còn lại chưa có hồ sơ → member. Hồ sơ đã có được giữ nguyên. Hệ thống dùng XNC Member Profile V2 làm chuẩn; số dư chuẩn nằm ở cấp cao nhất (xp, level, coin, contributionPoints), metrics dùng khóa chữ thường (fi, pi, piStar), còn các khóa số dư trùng trong stats sẽ được dọn sau khi đã bảo toàn giá trị.</div>
+        <section class="member-review-panel" id="admin-integrity" aria-labelledby="profile-audit-title">
           <div class="member-review-heading"><div><span class="section-kicker">XNC DATA INTEGRITY</span><h3 id="profile-audit-title">Kiểm tra field thiếu & cập nhật có chọn lọc</h3><p id="profile-audit-summary">Quét tài khoản hiện có, chỉ báo field thiếu; chưa ghi dữ liệu.</p></div><div class="admin-actions"><button id="audit-profile-fields" class="button button-outline" type="button">Kiểm tra field thiếu</button><button id="update-selected-profiles" class="button button-primary" type="button" disabled>Cập nhật người được chọn</button></div></div>
-          <div class="admin-help">Chỉ cập nhật UID được tích chọn. Backend kiểm tra lại từng UID và chỉ bổ sung field trống; không thay IDM, XP/Coin/Level/CP hiện có, Role/Status hiện có hoặc Behavior đã có. Tài khoản đang khóa/tạm khóa còn hiệu lực sẽ bị bỏ qua. Hồ sơ chưa có memberRequests dùng nút Khởi tạo hồ sơ riêng.</div>
+          <div class="admin-help">Chỉ cập nhật UID được tích chọn. Backend kiểm tra lại từng UID và chỉ bổ sung field trống; không thay IDM, Role/Status hoặc số dư đã có. Nếu số dư chỉ nằm trong stats cũ, hệ thống chuyển giá trị lên trường chuẩn trước khi dọn các khóa số dư trùng; các field stats khác vẫn được giữ. Tài khoản đang khóa/tạm khóa còn hiệu lực sẽ bị bỏ qua. Hồ sơ chưa có memberRequests dùng nút Khởi tạo hồ sơ riêng.</div>
           <div class="admin-actions"><button id="select-profile-audit-all" class="button button-outline" type="button" disabled>Chọn tất cả cần cập nhật</button><button id="clear-profile-audit-selection" class="button button-outline" type="button" disabled>Bỏ chọn</button></div>
           <div id="profile-audit-results" class="profile-message" aria-live="polite">Chưa chạy kiểm tra.</div>
         </section>
@@ -107,7 +113,7 @@
           <p class="admin-help">Mọi mã bắt đầu bằng XNC (idm/joinCode/joincode) được khóa vĩnh viễn và bỏ qua; không cấp lại hoặc ghi đè. Tác vụ này chỉ cấp IDM cho Member đã approved còn thiếu mã; không khởi tạo lại hồ sơ, không thay đổi XP, Coin, Level, Role, Status, metrics, traits hoặc dữ liệu hoạt động.</p>
           <div id="idm-audit-results" class="profile-message" aria-live="polite">Chưa chạy kiểm tra.</div>
         </section>
-        <section class="member-review-panel" aria-labelledby="member-review-title">
+        <section class="member-review-panel" id="admin-approvals" aria-labelledby="member-review-title">
           <div class="member-review-heading">
             <div><span class="section-kicker">MEMBERSHIP GOVERNANCE</span><h3 id="member-review-title">Yêu cầu đăng ký thành viên</h3><p id="member-request-count">Chưa tải yêu cầu.</p></div>
             <button id="refresh-member-requests" class="button button-outline">Làm mới yêu cầu</button>
@@ -115,7 +121,7 @@
           <div class="account-table-wrap"><table class="account-table member-request-table"><thead><tr><th>Người đăng ký</th><th>Email</th><th>Ngày gửi</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody id="member-request-table-body"><tr><td colspan="5" class="table-empty">Chưa tải danh sách yêu cầu.</td></tr></tbody></table></div>
           <p id="member-request-result" class="profile-message" aria-live="polite">Yêu cầu pending sẽ tự động duyệt sau 4 giờ nếu tài khoản đang hoạt động; Admin/Founder có thể xử lý thủ công.</p>
         </section>
-        <div class="account-table-wrap"><table class="account-table"><thead><tr><th>Tài khoản</th><th>Nguồn hồ sơ</th><th>Vai trò</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody id="account-table-body"><tr><td colspan="5" class="table-empty">Nhấn “Làm mới danh sách” để tải tài khoản.</td></tr></tbody></table></div>
+        <div class="account-table-wrap" id="admin-members"><table class="account-table"><thead><tr><th>Tài khoản</th><th>Nguồn hồ sơ</th><th>IDM</th><th>Vai trò</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody id="account-table-body"><tr><td colspan="6" class="table-empty">Nhấn “Làm mới danh sách” để tải tài khoản.</td></tr></tbody></table></div>
         <p id="admin-result" class="profile-message" aria-live="polite">Chức năng quản trị chỉ hoạt động với tài khoản Admin đã được xác thực ở máy chủ.</p>
         <section id="member-detail-panel" class="profile-panel member-detail-panel hidden" aria-live="polite">
           <div class="member-detail-heading">

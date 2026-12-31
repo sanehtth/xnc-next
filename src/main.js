@@ -257,12 +257,20 @@ async function openMemberDetail(uid) {
   const role = member.role || member.membership?.role || user.role || legacy.role || account.role || "guest";
   const status = member.status || member.membership?.status || user.status || legacy.status || account.status || "unknown";
   const idm = member.idm || member.joinCode || member.joincode || user.idm || legacy.idm || "Chưa có IDM";
+  const stats = member.stats && typeof member.stats === "object" ? member.stats : {};
+  const balances = {
+    xp: member.xp ?? stats.xp ?? 0,
+    level: member.level ?? stats.level ?? 1,
+    coin: member.coin ?? stats.coin ?? 0,
+    cp: member.contributionPoints ?? member.cp ?? stats.contributionPoints ?? stats.cp ?? 0
+  };
   summary.innerHTML = `
     <div class="member-detail-identity">
       ${account.photoURL ? `<img src="${escapeHTML(account.photoURL)}" alt="" referrerpolicy="no-referrer">` : `<div class="member-detail-avatar">${escapeHTML((account.displayName || account.email || "?").slice(0,1).toUpperCase())}</div>`}
       <div><h3>${escapeHTML(account.displayName || member.displayName || user.displayName || "Chưa có tên")}</h3><p>${escapeHTML(account.email || member.email || "Không có email")}</p><p class="detail-uid">UID: ${escapeHTML(uid)}</p></div>
     </div>
-    <div class="member-detail-chips"><span>Role: <b>${escapeHTML(role)}</b></span><span>Status: <b>${escapeHTML(status)}</b></span><span>IDM: <b>${escapeHTML(idm)}</b></span><span>Account: <b>${escapeHTML(member.accountStatus || user.accountStatus || "Chưa xác định")}</b></span></div>`;
+    <div class="member-detail-chips"><span>Role: <b>${escapeHTML(role)}</b></span><span>Status: <b>${escapeHTML(status)}</b></span><span>IDM: <b>${escapeHTML(idm)}</b></span><span>Account: <b>${escapeHTML(member.accountStatus || user.accountStatus || "Chưa xác định")}</b></span></div>
+    <div class="member-detail-chips"><span>XP: <b>${escapeHTML(balances.xp)}</b></span><span>Level: <b>${escapeHTML(balances.level)}</b></span><span>Coin: <b>${escapeHTML(balances.coin)}</b></span><span>CP: <b>${escapeHTML(balances.cp)}</b></span></div>`;
   sourcesHost.innerHTML = results.map(result => {
     const label = result.exists ? "Đã tồn tại" : result.error ? `Không đọc được: ${result.error}` : "Chưa có document";
     const content = result.exists ? escapeHTML(JSON.stringify(result.data, null, 2)) : "—";
@@ -286,6 +294,7 @@ function renderAccounts() {
     return `<tr data-uid="${escapeHTML(account.uid)}">
       <td><div class="account-primary">${escapeHTML(account.displayName || "Chưa có tên")}</div><div class="account-secondary">${escapeHTML(account.email || "Không có email")}</div><div class="account-secondary">UID: ${escapeHTML(account.uid)}</div></td>
       <td><span class="account-flag">${escapeHTML(sourceLabel)}</span></td>
+      <td><code class="account-idm">${escapeHTML(account.idm || "Chưa có IDM")}</code></td>
       <td><select class="role-select" aria-label="Vai trò">${roleOptions}</select></td>
       <td><select class="status-select" aria-label="Trạng thái">${statusOptions}</select></td>
       <td><button class="button button-outline view-account-detail" type="button">Chi tiết</button> <button class="button button-outline save-account" ${account.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL ? "disabled title=\"Tài khoản Admin gốc không thể hạ quyền\"" : ""}>Lưu quyền</button></td>
