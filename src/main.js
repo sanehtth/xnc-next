@@ -1,6 +1,6 @@
 import {
   auth, googleProvider, onAuthStateChanged, signInWithPopup, signOut,
-  functions, httpsCallable,
+  functions, httpsCallable, db, doc, getDoc,
 } from "./firebase/client.js";
 import { readExistingProfile, resolveRole } from "./core/profile.js";
 
@@ -229,7 +229,47 @@ function defaultRoleFor(account) {
   return "member";
 }
 
-function renderAccounts() {
+async function openMemberDetail(uid) {
+  if (!isAdmin) return toast("Bạn không có quyền xem hồ sơ thành viên.");
+  const account = accountCache.find(item => item.uid === uid);
+  if (!account) return;
+  const panel = $("member-detail-panel");
+  const summary = $("member-detail-summary");
+  const sourcesHost = $("member-detail-sources");
+  panel.classList.remove("hidden");
+  summary.innerHTML = `<div class="detail-loading">Đang đọc hồ sơ ${escapeHTML(account.displayName || account.email || uid)}…</div>`;
+  sourcesHost.innerHTML = "";
+  panel.scrollIntoView({ behavior: "smooth", block: "start" });
+  const collections = ["users", "memberRequests", "contributorProfiles", "người dùng"];
+  const results = await Promise.all(collections.map(async collectionName => {
+    try {
+      const snapshot = await getDoc(doc(db, collectionName, uid));
+      return { collectionName, exists: snapshot.exists(), data: snapshot.exists() ? snapshot.data() : null, error: null };
+    } catch (error) {
+      return { collectionName, exists: false, data: null, error: error.code || error.message };
+    }
+  }));
+  const member = results.find(item => item.collectionName === "memberRequests" && item.exists)?.data || {};
+  const user = results.find(item => item.collectionName === "users" && item.exists)?.data || {};
+  const legacy = results.find(item => item.collectionName === "người dùng" && item.exists)?.data || {};
+  const contributor = results.find(item => item.collectionName === "contributorProfiles" && item.exists)?.data || {};
+  const role = member.role || member.membership?.role || user.role || legacy.role || account.role || "guest";
+  const status = member.status || member.membership?.status || user.status || legacy.status || account.status || "unknown";
+  const idm = member.idm || member.joinCode || member.joincode || user.idm || legacy.idm || "Chưa có IDM";
+  summary.innerHTML = `
+    <div class="member-detail-identity">
+      ${account.photoURL ? `<img src="${escapeHTML(account.photoURL)}" alt="" referrerpolicy="no-referrer">` : `<div class="member-detail-avatar">${escapeHTML((account.displayName || account.email || "?").slice(0,1).toUpperCase())}</div>`}
+      <div><h3>${escapeHTML(account.displayName || member.displayName || user.displayName || "Chưa có tên")}</h3><p>${escapeHTML(account.email || member.email || "Không có email")}</p><p class="detail-uid">UID: ${escapeHTML(uid)}</p></div>
+    </div>
+    <div class="member-detail-chips"><span>Role: <b>${escapeHTML(role)}</b></span><span>Status: <b>${escapeHTML(status)}</b></span><span>IDM: <b>${escapeHTML(idm)}</b></span><span>Account: <b>${escapeHTML(member.accountStatus || user.accountStatus || "Chưa xác định")}</b></span></div>`;
+  sourcesHost.innerHTML = results.map(result => {
+    const label = result.exists ? "Đã tồn tại" : result.error ? `Không đọc được: ${result.error}` : "Chưa có document";
+    const content = result.exists ? escapeHTML(JSON.stringify(result.data, null, 2)) : "—";
+    return `<article class="member-source-card"><header><strong>${escapeHTML(result.collectionName)}</strong><span class="${result.exists ? "source-exists" : "source-missing"}">${escapeHTML(label)}</span></header><pre>${content}</pre></article>`;
+  }).join("");
+}
+$("close-member-detail")?.addEventListener("click", () => $("member-detail-panel").classList.add("hidden"));
+\nfunction renderAccounts() {
   const body = $("account-table-body");
   if (!accountCache.length) {
     body.innerHTML = '<tr><td colspan="5" class="table-empty">Không tìm thấy tài khoản Authentication.</td></tr>';
@@ -246,7 +286,7 @@ function renderAccounts() {
       <td><span class="account-flag">${escapeHTML(sourceLabel)}</span></td>
       <td><select class="role-select" aria-label="Vai trò">${roleOptions}</select></td>
       <td><select class="status-select" aria-label="Trạng thái">${statusOptions}</select></td>
-      <td><button class="button button-outline save-account" ${account.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL ? "disabled title=\"Tài khoản Admin gốc không thể hạ quyền\"" : ""}>Lưu quyền</button></td>
+      <td><button class="button button-outline view-account-detail" type="button">Chi tiết</button> <button class="button button-outline save-account" ${account.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL ? "disabled title=\"Tài khoản Admin gốc không thể hạ quyền\"" : ""}>Lưu quyền</button></td>
     </tr>`;
   }).join("");
 }
@@ -354,6 +394,12 @@ $("initialize-accounts").addEventListener("click", async () => {
 });
 
 $("account-table-body").addEventListener("click", async event => {
+  const detailButton = event.target.closest(".view-account-detail");
+  if (detailButton) {
+    const uid = detailButton.closest("tr")?.dataset.uid;
+    if (uid) await openMemberDetail(uid);
+    return;
+  }
   const button = event.target.closest(".save-account");
   if (!button) return;
   const row = button.closest("tr");

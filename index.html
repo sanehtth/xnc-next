@@ -111,6 +111,14 @@
         </section>
         <div class="account-table-wrap"><table class="account-table"><thead><tr><th>Tài khoản</th><th>Nguồn hồ sơ</th><th>Vai trò</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody id="account-table-body"><tr><td colspan="5" class="table-empty">Nhấn “Làm mới danh sách” để tải tài khoản.</td></tr></tbody></table></div>
         <p id="admin-result" class="profile-message" aria-live="polite">Chức năng quản trị chỉ hoạt động với tài khoản Admin đã được xác thực ở máy chủ.</p>
+        <section id="member-detail-panel" class="profile-panel member-detail-panel hidden" aria-live="polite">
+          <div class="member-detail-heading">
+            <div><span class="section-kicker">MEMBER PROFILE INSPECTOR · READ ONLY</span><h2>Chi tiết hồ sơ thành viên</h2><p>Đối chiếu dữ liệu thực tế giữa các collection. Màn hình này chỉ đọc, không chỉnh sửa hoặc đồng bộ dữ liệu.</p></div>
+            <button id="close-member-detail" class="button button-outline" type="button">Đóng</button>
+          </div>
+          <div id="member-detail-summary" class="member-detail-summary"></div>
+          <div id="member-detail-sources" class="member-detail-sources"></div>
+        </section>
       <section class="profile-panel">
         <div><span class="section-kicker">READ-ONLY PROFILE CHECK</span><h2>Thông tin tài khoản Firebase</h2><p>Phiên bản Foundation chỉ đọc hồ sơ; không tự tạo, cập nhật hoặc ghi đè dữ liệu.</p></div>
         <dl class="profile-grid">
