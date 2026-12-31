@@ -269,7 +269,8 @@ async function openMemberDetail(uid) {
   }).join("");
 }
 $("close-member-detail")?.addEventListener("click", () => $("member-detail-panel").classList.add("hidden"));
-\nfunction renderAccounts() {
+
+function renderAccounts() {
   const body = $("account-table-body");
   if (!accountCache.length) {
     body.innerHTML = '<tr><td colspan="5" class="table-empty">Không tìm thấy tài khoản Authentication.</td></tr>';
