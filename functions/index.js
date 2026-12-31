@@ -1,4 +1,5 @@
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { initializeApp } = require('firebase-admin/app');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const { randomInt } = require('crypto');
@@ -60,6 +61,127 @@ function memberIdmDateKey(date = new Date()) {
 function formatMemberIdm(dateKey, sequence) {
   return `XNC${dateKey}${String(sequence).padStart(8, '0')}`;
 }
+
+
+const FOUR_HOURS_MS = 4 * 60 * 60 * 1000;
+const INITIAL_BEHAVIOR_PROFILE = {
+  initialized: true,
+  version: '1.0',
+  traits: { competitiveness: 0, creativity: 0, perfectionism: 0, playfulness: 0, selfImprovement: 0, sociability: 0 },
+  metrics: { FI: 0, PI: 0, PIStar: 0 },
+  eventCount: 0
+};
+
+function effectiveAccountState(data = {}, nowMs = Date.now()) {
+  const state = String(data.accountStatus || 'active').toLowerCase();
+  if (state === 'suspended') {
+    const until = data.suspendedUntil?.toMillis?.() ?? (data.suspendedUntil ? new Date(data.suspendedUntil).getTime() : 0);
+    return until > nowMs ? 'suspended' : 'active';
+  }
+  return ['locked', 'blocked'].includes(state) ? 'locked' : 'active';
+}
+
+async function restoreExpiredXncSuspensions() {
+  const now = new Date();
+  const snap = await db.collection('memberRequests')
+    .where('accountStatus', '==', 'suspended')
+    .where('suspendedUntil', '<=', now)
+    .limit(200).get();
+  let restored = 0;
+  for (const doc of snap.docs) {
+    await db.runTransaction(async tx => {
+      const memberRef = db.doc(`memberRequests/${doc.id}`);
+      const userRef = db.doc(`users/${doc.id}`);
+      const [mSnap, uSnap] = await Promise.all([tx.get(memberRef), tx.get(userRef)]);
+      if (!mSnap.exists || effectiveAccountState(mSnap.data()) !== 'active') return;
+      const patch = { accountStatus: 'active', suspensionEndedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() };
+      tx.set(memberRef, patch, { merge: true });
+      if (uSnap.exists && String(uSnap.data().accountStatus || '').toLowerCase() === 'suspended') tx.set(userRef, patch, { merge: true });
+      tx.set(db.collection('accountAuditLogs').doc(), { action: 'account_auto_unsuspended', targetUid: doc.id, actorUid: 'system_auto', createdAt: FieldValue.serverTimestamp() });
+      restored++;
+    });
+  }
+  return restored;
+}
+
+async function autoApproveDueMemberRequests() {
+  const cutoff = new Date(Date.now() - FOUR_HOURS_MS);
+  const snap = await db.collection('memberJoinRequests').where('status', '==', 'pending').get();
+  const dueDocs = snap.docs.filter(doc => {
+    const submittedAt = doc.data().submittedAt?.toDate?.();
+    return submittedAt && submittedAt.getTime() <= cutoff.getTime();
+  }).sort((a, b) => a.data().submittedAt.toMillis() - b.data().submittedAt.toMillis()).slice(0, 200);
+  let approved = 0, skipped = 0;
+  for (const requestDoc of dueDocs) {
+    const uid = requestDoc.id;
+    try {
+      const outcome = await db.runTransaction(async tx => {
+        const queueRef = db.doc(`memberJoinRequests/${uid}`);
+        const memberRef = db.doc(`memberRequests/${uid}`);
+        const userRef = db.doc(`users/${uid}`);
+        const [qSnap, mSnap, uSnap] = await Promise.all([tx.get(queueRef), tx.get(memberRef), tx.get(userRef)]);
+        if (!qSnap.exists || String(qSnap.data().status || '').toLowerCase() !== 'pending') return 'not_pending';
+        const q = qSnap.data();
+        const submitted = q.submittedAt?.toDate?.() || (q.submittedAt ? new Date(q.submittedAt) : null);
+        if (!submitted || submitted.getTime() > cutoff.getTime()) return 'not_due';
+        const m = mSnap.exists ? mSnap.data() : {};
+        const u = uSnap.exists ? uSnap.data() : {};
+        if (effectiveAccountState(m) !== 'active' || effectiveAccountState(u) !== 'active') return 'account_restricted';
+        if (String(m.status || '').toLowerCase() === 'approved' && String(m.role || '').toLowerCase() !== 'guest') {
+          tx.update(queueRef, { status: 'approved', reviewedAt: FieldValue.serverTimestamp(), reviewedBy: 'system_auto', reviewNote: 'Auto-approved after 4 hours; existing approved membership preserved.', updatedAt: FieldValue.serverTimestamp() });
+          return 'already_member';
+        }
+        const old = m;
+        let idm = getExistingIdm(old);
+        const dateKey = memberIdmDateKey();
+        const counterRef = db.doc(`memberIdmCounters/${dateKey}`);
+        const counterSnap = idm ? null : await tx.get(counterRef);
+        const sequence = idm ? null : Number(counterSnap?.exists ? counterSnap.data().lastSequence || 0 : 0) + 1;
+        if (!idm) idm = formatMemberIdm(dateKey, sequence);
+        const registryRef = db.doc(`idmRegistry/${idm}`);
+        const registrySnap = await tx.get(registryRef);
+        if (registrySnap.exists && registrySnap.data().uid !== uid) return 'idm_conflict';
+        const now = FieldValue.serverTimestamp();
+        const stats = old.stats && typeof old.stats === 'object' ? old.stats : {};
+        const behavior = u.behavior && typeof u.behavior === 'object' ? u.behavior : INITIAL_BEHAVIOR_PROFILE;
+        const member = {
+          ...old, uid, idm, joinCode: idm,
+          email: q.email || old.email || u.email || '',
+          displayName: q.displayName || old.displayName || u.displayName || q.email || 'Thành viên XNC',
+          photoURL: q.photoURL || old.photoURL || u.photoURL || '',
+          role: 'member', status: 'approved',
+          xp: Number(old.xp ?? stats.xp ?? 0), level: Number(old.level ?? stats.level ?? 1),
+          coin: Number(old.coin ?? stats.coin ?? 100),
+          contributionPoints: Number(old.contributionPoints ?? stats.contributionPoints ?? 0),
+          stats: { ...stats, xp: Number(old.xp ?? stats.xp ?? 0), level: Number(old.level ?? stats.level ?? 1), coin: Number(old.coin ?? stats.coin ?? 100), contributionPoints: Number(old.contributionPoints ?? stats.contributionPoints ?? 0) },
+          metrics: { FI: 0, PI: 0, PIStar: 0, ...(old.metrics || {}) },
+          traits: { ...INITIAL_BEHAVIOR_PROFILE.traits, ...(old.traits || {}) },
+          memberRequest: { ...(old.memberRequest || {}), status: 'approved', submittedAt: q.submittedAt || now, reviewedAt: now, reviewedBy: 'system_auto', reviewNote: 'Tự động duyệt sau 4 giờ.' },
+          approvedAt: now, approvedBy: { uid: 'system_auto', email: 'system@xnc' },
+          createdAt: old.createdAt || now, updatedAt: now
+        };
+        if (!registrySnap.exists) tx.create(registryRef, { idm, uid, status: 'active', source: 'member_auto_approval', issuedAt: now, issuedBy: 'system_auto' });
+        if (counterSnap) tx.set(counterRef, { lastSequence: sequence, updatedAt: now }, { merge: true });
+        tx.set(memberRef, member, { merge: true });
+        tx.set(userRef, { uid, email: q.email || u.email || '', displayName: q.displayName || u.displayName || '', photoURL: q.photoURL || u.photoURL || '', role: 'member', status: 'approved', accountStatus: u.accountStatus || 'active', behavior: { ...INITIAL_BEHAVIOR_PROFILE, ...(u.behavior || {}), traits: { ...INITIAL_BEHAVIOR_PROFILE.traits, ...(u.behavior?.traits || {}) }, metrics: { ...INITIAL_BEHAVIOR_PROFILE.metrics, ...(u.behavior?.metrics || {}) } }, updatedAt: now }, { merge: true });
+        tx.update(queueRef, { status: 'approved', reviewedAt: now, reviewedBy: 'system_auto', reviewNote: 'Tự động duyệt sau 4 giờ.', updatedAt: now });
+        tx.set(db.collection('approvalAudit').doc(), { action: 'member_join_auto_approved', module: 'member_registration', targetUid: uid, actorUid: 'system_auto', note: 'Approved after 4-hour pending window.', createdAt: now });
+        return 'approved';
+      });
+      if (outcome === 'approved') approved++; else skipped++;
+    } catch (error) {
+      skipped++;
+      await db.collection('accountAuditLogs').add({ action: 'member_auto_approval_error', targetUid: uid, error: String(error.message || error), createdAt: FieldValue.serverTimestamp() });
+    }
+  }
+  return { approved, skipped };
+}
+
+exports.autoApproveMemberRequests = onSchedule({ schedule: 'every 5 minutes', timeZone: 'Asia/Ho_Chi_Minh', region: REGION, timeoutSeconds: 540, memory: '512MiB' }, async () => {
+  const restoredSuspensions = await restoreExpiredXncSuspensions();
+  const result = await autoApproveDueMemberRequests();
+  console.log('XNC scheduled account lifecycle:', { restoredSuspensions, ...result });
+});
 
 // Audit approved member profiles and report missing IDM/template fields.
 const MEMBER_TEMPLATE_DEFAULTS = {
@@ -479,11 +601,18 @@ exports.reviewMemberJoinRequest = onCall({ region: REGION }, async request => {
   const profileRef = db.doc(`memberRequests/${uid}`);
 
   await db.runTransaction(async tx => {
-    const [queueSnap, profileSnap] = await Promise.all([tx.get(queueRef), tx.get(profileRef)]);
+    const userRef = db.doc(`users/${uid}`);
+    const [queueSnap, profileSnap, userSnap] = await Promise.all([tx.get(queueRef), tx.get(profileRef), tx.get(userRef)]);
     if (!queueSnap.exists) throw new HttpsError('not-found', 'Không tìm thấy yêu cầu đăng ký.');
     const item = queueSnap.data();
     if (String(item.status || '').toLowerCase() !== 'pending') {
-      throw new HttpsError('failed-precondition', 'Yêu cầu không còn ở trạng thái chờ duyệt.');
+      throw new HttpsError('failed-precondition', 'Chỉ hồ sơ pending mới được duyệt.');
+    }
+    const accountState = effectiveAccountState(profileSnap.exists ? profileSnap.data() : {}) !== 'active'
+      ? effectiveAccountState(profileSnap.data())
+      : effectiveAccountState(userSnap.exists ? userSnap.data() : {});
+    if (accountState !== 'active' && !['admin', 'founder'].includes(String((await profile(auth.uid)).role || '').toLowerCase())) {
+      throw new HttpsError('permission-denied', 'Tài khoản đang khóa/tạm khóa; chỉ Admin hoặc Founder mới được xử lý duyệt.');
     }
 
     if (decision === 'approve') {
@@ -593,6 +722,17 @@ exports.reviewMemberJoinRequest = onCall({ region: REGION }, async request => {
         });
       }
       tx.set(profileRef, memberProfile, { merge: true });
+      const userData = userSnap.exists ? userSnap.data() : {};
+      tx.set(userRef, {
+        uid,
+        email: item.email || userData.email || auth.token.email || '',
+        displayName: item.displayName || userData.displayName || '',
+        photoURL: item.photoURL || userData.photoURL || '',
+        role: 'member', status: 'approved',
+        accountStatus: userData.accountStatus || 'active',
+        behavior: { ...INITIAL_BEHAVIOR_PROFILE, ...(userData.behavior || {}), traits: { ...INITIAL_BEHAVIOR_PROFILE.traits, ...(userData.behavior?.traits || {}) }, metrics: { ...INITIAL_BEHAVIOR_PROFILE.metrics, ...(userData.behavior?.metrics || {}) } },
+        updatedAt: now
+      }, { merge: true });
     }
 
     tx.update(queueRef, {

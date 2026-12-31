@@ -98,9 +98,9 @@ function renderMemberJoinState(state, details = {}) {
     description.textContent = `Mã thành viên: ${details.member?.idm || "Đã được cấp"}. Các quyền Member đã được kích hoạt.`;
     feedback.textContent = `Trạng thái: ${details.member?.role || "member"} · approved.`;
   } else if (state === "pending") {
-    title.textContent = "Yêu cầu đang chờ Admin duyệt";
-    description.textContent = "XNC đã nhận yêu cầu đăng ký. Bạn chưa được cấp quyền Member cho đến khi Admin phê duyệt.";
-    feedback.textContent = "Trạng thái đăng ký: pending.";
+    title.textContent = "Yêu cầu đang chờ hệ thống xét duyệt";
+    description.textContent = "XNC đã nhận yêu cầu. Nếu tài khoản hợp lệ và không bị khóa, hệ thống sẽ tự động duyệt sau 4 giờ.";
+    feedback.textContent = "Trạng thái đăng ký: pending · thời gian xét duyệt tối đa 4 giờ.";
   } else if (state === "rejected") {
     title.textContent = "Yêu cầu đăng ký chưa được duyệt";
     description.textContent = details.reviewNote ? `Ghi chú từ Admin: ${details.reviewNote}` : "Bạn có thể gửi lại yêu cầu đăng ký để Admin xem xét.";
@@ -108,7 +108,7 @@ function renderMemberJoinState(state, details = {}) {
     actions.classList.remove("hidden");
   } else {
     title.textContent = "Đăng ký trở thành thành viên XNC";
-    description.textContent = "Xác nhận đã theo dõi kênh YouTube Xóm Ngàn Chuyện rồi gửi yêu cầu. Admin sẽ duyệt trước khi cấp quyền.";
+    description.textContent = "Xác nhận đã theo dõi kênh YouTube Xóm Ngàn Chuyện rồi gửi yêu cầu. Hệ thống tự động duyệt sau 4 giờ nếu tài khoản đủ điều kiện; Admin có thể xử lý thủ công.";
     feedback.textContent = "Trạng thái đăng ký: chưa đăng ký.";
     actions.classList.remove("hidden");
   }
