@@ -1,6 +1,6 @@
 import {
   auth, googleProvider, onAuthStateChanged, signInWithPopup, signOut,
-  functions, httpsCallable, db, doc, getDoc, collection, getDocs, query, where,
+  functions, httpsCallable, db, doc, getDoc,
 } from "./firebase/client.js";
 import { readExistingProfile, resolveRole } from "./core/profile.js";
 
@@ -39,6 +39,111 @@ function setupAdminTabs() {
   activate("overview");
 }
 
+// Friends & Chat navigation shell. Data operations remain disabled until the
+// audited Shared Core collections and security rules are deployed.
+function setupSocialSpace() {
+  const space = $("social-space");
+  const open = $("open-social-space");
+  if (!space || !open || space.dataset.ready === "true") return;
+  space.dataset.ready = "true";
+  const friendsPanel = space.querySelector('[data-social-panel="friends"]');
+  const chatPanel = space.querySelector('[data-social-panel="chat"]');
+  if (friendsPanel) {
+    friendsPanel.innerHTML = `
+      <div class="social-panel-intro"><div><h3 id="social-friends-title">Kết nối bạn bè</h3><p>Tìm thành viên XNC bằng tên hiển thị hoặc IDM. Chỉ tài khoản Member đang hoạt động mới sử dụng được.</p></div><span class="social-status" id="friends-status">Đang chờ đăng nhập</span></div>
+      <div class="friends-test-tools">
+        <label for="friend-search-input">Tìm thành viên</label>
+        <div class="friends-search-row"><input id="friend-search-input" type="search" maxlength="80" placeholder="Nhập nickname hoặc IDM…"><button class="button button-primary" id="friend-search-button" type="button">Tìm</button></div>
+        <div id="friend-search-results" class="friends-list" aria-live="polite"></div>
+      </div>
+      <div class="friends-columns">
+        <section class="friends-list-section"><h4>Lời mời nhận được <span id="friend-incoming-count">0</span></h4><div id="friend-incoming-list" class="friends-list"></div></section>
+        <section class="friends-list-section"><h4>Lời mời đã gửi <span id="friend-outgoing-count">0</span></h4><div id="friend-outgoing-list" class="friends-list"></div></section>
+        <section class="friends-list-section"><h4>Bạn bè <span id="friend-list-count">0</span></h4><div id="friend-list" class="friends-list"></div></section>
+      </div>
+      <p class="social-safety-note">Lời mời và quan hệ bạn bè được xử lý phía máy chủ. Không chia sẻ email hoặc thông tin riêng tư trong kết quả tìm kiếm.</p>`;
+  }
+  if (chatPanel) {
+    chatPanel.innerHTML = `<div class="social-panel-intro"><div><h3 id="social-chat-title">Tin nhắn riêng</h3><p>Chat sẽ được mở sau khi Friends MVP được kiểm tra và nghiệm thu.</p></div><span class="social-status">Giai đoạn tiếp theo</span></div><div class="social-empty"><span>✉</span><strong>Hộp thư XNC</strong><p>Chưa kích hoạt backend nhắn tin trong bản test này.</p></div>`;
+  }
+  const show = tab => {
+    space.querySelectorAll("[data-social-panel]").forEach(panel => panel.classList.toggle("hidden", panel.dataset.socialPanel !== tab));
+    space.querySelectorAll("[data-social-tab]").forEach(button => { const active = button.dataset.socialTab === tab; button.classList.toggle("active", active); button.setAttribute("aria-selected", String(active)); });
+  };
+  open.addEventListener("click", () => { space.classList.remove("hidden"); open.closest(".module-grid")?.classList.add("hidden"); show("friends"); space.scrollIntoView({ behavior: "smooth", block: "start" }); loadFriendsData(); });
+  $("close-social-space")?.addEventListener("click", () => { space.classList.add("hidden"); open.closest(".module-grid")?.classList.remove("hidden"); open.focus(); });
+  space.querySelectorAll("[data-social-tab]").forEach(button => button.addEventListener("click", () => show(button.dataset.socialTab)));
+
+  const runFriends = async data => (await callable("xncFriends")(data)).data;
+  const status = $("friends-status");
+  const esc = value => escapeHTML(String(value ?? ""));
+  const renderItems = (hostId, items, type) => {
+    const host = $(hostId);
+    if (!host) return;
+    if (!items.length) { host.innerHTML = '<p class="friends-empty">Chưa có dữ liệu.</p>'; return; }
+    host.innerHTML = items.map(item => {
+      const label = `<div class="friend-person"><strong>${esc(item.displayName)}</strong><small>${esc(item.idm || item.uid)}</small></div>`;
+      let action = "";
+      if (type === "incoming") action = `<button class="button button-primary" data-friend-action="accept" data-id="${esc(item.requestId)}">Chấp nhận</button><button class="button button-outline" data-friend-action="reject" data-id="${esc(item.requestId)}">Từ chối</button>`;
+      if (type === "outgoing") action = `<button class="button button-outline" data-friend-action="cancel" data-id="${esc(item.requestId)}">Thu hồi</button>`;
+      if (type === "friends") action = `<button class="button button-outline" data-friend-action="unfriend" data-uid="${esc(item.uid)}">Hủy kết bạn</button>`;
+      if (type === "search") action = `<button class="button button-primary" data-friend-action="send" data-uid="${esc(item.uid)}">Kết bạn</button>`;
+      return `<div class="friend-row">${label}<div class="friend-actions">${action}</div></div>`;
+    }).join("");
+  };
+  const refresh = async () => {
+    if (!currentUser) { status.textContent = "Vui lòng đăng nhập"; return; }
+    status.textContent = "Đang tải…";
+    try {
+      const data = await runFriends({ action: "list" });
+      $("friend-incoming-count").textContent = data.incoming.length;
+      $("friend-outgoing-count").textContent = data.outgoing.length;
+      $("friend-list-count").textContent = data.friends.length;
+      renderItems("friend-incoming-list", data.incoming, "incoming");
+      renderItems("friend-outgoing-list", data.outgoing, "outgoing");
+      renderItems("friend-list", data.friends, "friends");
+      status.textContent = "Đã kết nối Friends";
+    } catch (error) {
+      status.textContent = "Chưa thể tải dữ liệu";
+      toast(`Friends: ${error.message || error.code}`);
+    }
+  };
+  const search = async () => {
+    const term = $("friend-search-input").value.trim();
+    const host = $("friend-search-results");
+    if (term.length < 2) { host.innerHTML = '<p class="friends-empty">Nhập ít nhất 2 ký tự.</p>'; return; }
+    host.textContent = "Đang tìm thành viên…";
+    try {
+      const data = await runFriends({ action: "search", term });
+      renderItems("friend-search-results", data.results, "search");
+      if (!data.results.length) host.textContent = "Không tìm thấy thành viên phù hợp.";
+    } catch (error) { host.textContent = `Không tìm được: ${error.message || error.code}`; }
+  };
+  $("friend-search-button")?.addEventListener("click", search);
+  $("friend-search-input")?.addEventListener("keydown", event => { if (event.key === "Enter") search(); });
+  friendsPanel?.addEventListener("click", async event => {
+    const button = event.target.closest("[data-friend-action]");
+    if (!button) return;
+    button.disabled = true;
+    try {
+      const action = button.dataset.friendAction;
+      if (action === "accept" || action === "reject") await runFriends({ action: "respond", requestId: button.dataset.id, decision: action });
+      else if (action === "cancel") await runFriends({ action: "cancel", requestId: button.dataset.id });
+      else if (action === "send") await runFriends({ action: "send", targetUid: button.dataset.uid });
+      else if (action === "unfriend") {
+        if (!window.confirm("Bạn muốn hủy kết bạn với thành viên này?")) return;
+        await runFriends({ action: "unfriend", targetUid: button.dataset.uid });
+      }
+      toast("Đã cập nhật lời mời / danh sách bạn bè.");
+      await refresh();
+      if (action === "send") await search();
+    } catch (error) {
+      toast(error.message || error.code || "Không thực hiện được thao tác.");
+      button.disabled = false;
+    }
+  });
+}
+
 const loginButton = $("login-button");
 const logoutButton = $("logout-button");
 const connectionState = $("connection-state");
@@ -50,8 +155,6 @@ let accountCache = [];
 let profileAuditResults = [];
 let isAdmin = false;
 let currentUser = null;
-let currentProfileData = null;
-let currentProfileSource = null;
 let memberRequestState = "signed_out";
 let canAccessCreation = false;
 const ROLE_LEVEL = { guest: 0, member: 1, contributor: 2, creator: 3, ceo: 4, admin: 5, founder: 6 };
@@ -82,8 +185,7 @@ const AREA_STORAGE_KEY = "xnc-next-active-area";
 
 function setActiveArea(area, { persist = true } = {}) {
   const allowedArea = area === "admin" && isAdmin ? "admin"
-    : area === "creation" && canAccessCreation ? "creation"
-    : area === "community" ? "community" : "experience";
+    : area === "creation" && canAccessCreation ? "creation" : "experience";
 
   document.querySelectorAll("[data-tab-panel]").forEach(panel => {
     panel.classList.toggle("hidden", panel.dataset.tabPanel !== allowedArea);
@@ -100,8 +202,8 @@ function setActiveArea(area, { persist = true } = {}) {
     button.setAttribute("aria-pressed", String(button.dataset.area === allowedArea));
   });
 
-  // Persist public areas only. Admin access is recalculated from Firebase.
-  if (persist && ["experience", "community", "creation"].includes(allowedArea)) {
+  // Persist only the two public areas. Admin access is recalculated from Firebase.
+  if (persist && (allowedArea === "experience" || allowedArea === "creation")) {
     try { localStorage.setItem(AREA_STORAGE_KEY, allowedArea); }
     catch (error) { console.warn("Could not save selected XNC area:", error); }
   }
@@ -115,127 +217,6 @@ function showAdminAccess(enabled) {
     setActiveArea("experience");
   }
 }
-
-function setupCommunityReader() {
-  const content = $("reader-content");
-  if (!content || content.dataset.readerReady === "true") return;
-  content.dataset.readerReady = "true";
-  let fontSize = 0;
-  const applyFont = () => {
-    content.classList.toggle("reader-size-small", fontSize < 0);
-    content.classList.toggle("reader-size-large", fontSize > 0);
-  };
-  $("reader-font-down")?.addEventListener("click", () => { fontSize = Math.max(-1, fontSize - 1); applyFont(); });
-  $("reader-font-up")?.addEventListener("click", () => { fontSize = Math.min(1, fontSize + 1); applyFont(); });
-  $("reader-focus")?.addEventListener("click", event => {
-    const active = document.body.classList.toggle("reader-focus-mode");
-    event.currentTarget.setAttribute("aria-pressed", String(active));
-    event.currentTarget.textContent = active ? "Thoát chế độ đọc" : "Tập trung đọc";
-  });
-  $("guideline-search")?.addEventListener("input", event => {
-    const query = event.currentTarget.value.trim().toLocaleLowerCase("vi");
-    content.querySelectorAll(".reader-chapter").forEach(chapter => {
-      chapter.classList.toggle("search-hidden", Boolean(query) && !chapter.textContent.toLocaleLowerCase("vi").includes(query));
-    });
-  });
-}
-
-
-
-function firstExistingValue(data, keys, fallback = "") {
-  for (const key of keys) { const value = data?.[key]; if (value !== undefined && value !== null && value !== "") return value; }
-  return fallback;
-}
-function formatMemberValue(value, fallback = "Chưa có dữ liệu") {
-  if (value === undefined || value === null || value === "") return fallback;
-  return typeof value === "number" ? value.toLocaleString("vi-VN") : String(value);
-}
-function memberCardStatus(card, message, tone = "") {
-  const status = card?.querySelector(".module-state");
-  if (status) { status.textContent = message; status.dataset.tone = tone; }
-}
-function ensureMemberCardDetails(card, id) {
-  if (!card) return null;
-  let detail = card.querySelector(`#${id}`);
-  if (!detail) { detail = document.createElement("div"); detail.className = "member-card-details"; detail.id = id; const state = card.querySelector(".module-state"); (state || card).before(detail); }
-  return detail;
-}
-function renderMemberProfileCard(user, profile, source) {
-  const card = document.querySelector(".member-space-profile"); if (!card) return;
-  const role = resolveRole(profile || {});
-  const idm = firstExistingValue(profile, ["idm", "joinCode", "joincode"], "Chưa được cấp");
-  const name = firstExistingValue(profile, ["displayName", "name", "nickname"], user?.displayName || "Chưa thiết lập");
-  const detail = ensureMemberCardDetails(card, "member-profile-live-details");
-  if (detail) detail.innerHTML = `<div><span>Họ tên</span><strong>${escapeHTML(name)}</strong></div><div><span>Email</span><strong>${escapeHTML(user?.email || "—")}</strong></div><div><span>IDM</span><strong>${escapeHTML(idm)}</strong></div><div><span>Vai trò</span><strong>${escapeHTML(role.role)}</strong></div><div><span>Trạng thái</span><strong>${escapeHTML(role.status)}</strong></div><div><span>Nguồn hồ sơ</span><strong>${escapeHTML(source || "—")}</strong></div>`;
-  memberCardStatus(card, profile ? "Đã đọc hồ sơ Firebase" : "Chưa có hồ sơ thành viên", profile ? "success" : "warning");
-}
-function renderMemberProgressCard(profile) {
-  const card = [...document.querySelectorAll(".member-space-card")].find(item => item.querySelector("h3")?.textContent.trim() === "My Progress"); if (!card) return;
-  const detail = ensureMemberCardDetails(card, "member-progress-live-details");
-  const values = [["XP", profile?.xp], ["Level", profile?.level], ["Coin", profile?.coin], ["CP", profile?.contributionPoints]];
-  if (detail) detail.innerHTML = values.map(([label, value]) => `<div><span>${label}</span><strong>${escapeHTML(formatMemberValue(value))}</strong></div>`).join("");
-  const available = values.filter(([, value]) => value !== undefined && value !== null && value !== "").length;
-  memberCardStatus(card, available ? `Đã đọc ${available}/4 chỉ số từ hồ sơ` : "Chưa có số liệu tiến độ trong hồ sơ", available ? "success" : "warning");
-}
-async function loadMemberMissionsCard(user) {
-  const card = [...document.querySelectorAll(".member-space-card")].find(item => item.querySelector("h3")?.textContent.trim() === "Missions"); if (!card) return;
-  if (!user) { memberCardStatus(card, "Đăng nhập để xem nhiệm vụ cá nhân", "warning"); return; }
-  const detail = ensureMemberCardDetails(card, "member-missions-live-details");
-  memberCardStatus(card, "Đang tải nhiệm vụ…");
-  try {
-    const [missionsSnap, submissionsSnap] = await Promise.all([
-      getDocs(collection(db, "missions")),
-      getDocs(query(collection(db, "missionSubmissions"), where("uid", "==", user.uid)))
-    ]);
-    const openMissions = missionsSnap.docs.filter(item => ["approved", "open"].includes(String(item.data().status || "").toLowerCase()));
-    const submissions = submissionsSnap.docs.map(item => item.data());
-    const pending = submissions.filter(item => ["pending", "submitted", "under_review", "ai_pending"].includes(String(item.status || "").toLowerCase())).length;
-    const approved = submissions.filter(item => ["approved", "accepted", "completed"].includes(String(item.status || "").toLowerCase())).length;
-    if (detail) detail.innerHTML = `<div><span>Nhiệm vụ đang mở</span><strong>${openMissions.length.toLocaleString("vi-VN")}</strong></div><div><span>Bài nộp của bạn</span><strong>${submissions.length.toLocaleString("vi-VN")}</strong></div><div><span>Đang chờ duyệt</span><strong>${pending.toLocaleString("vi-VN")}</strong></div><div><span>Đã được duyệt</span><strong>${approved.toLocaleString("vi-VN")}</strong></div>`;
-    memberCardStatus(card, "Đã kết nối Firestore · missions và missionSubmissions", "success");
-  } catch (error) {
-    console.error("Member missions read failed:", error);
-    if (detail) detail.textContent = "Không thể tải dữ liệu nhiệm vụ. Kiểm tra quyền đọc Firestore.";
-    memberCardStatus(card, `Lỗi tải nhiệm vụ: ${error.code || "permission/connection"}`, "warning");
-  }
-}
-function renderMemberCoreCards(user, profile, source) {
-  renderMemberProfileCard(user, profile, source); renderMemberProgressCard(profile); void loadMemberMissionsCard(user);
-}
-
-// Member Space is a sub-view of Experience. Friends live in the personal area;
-// Chat is a shared interaction service reachable here and from Game & Community.
-function setupMemberSpace() {
-  const view = $("member-space-view");
-  const grid = $("experience-area")?.querySelector(":scope > .module-grid");
-  if (!view || !grid) return;
-  $("open-member-space")?.addEventListener("click", () => {
-    grid.classList.add("hidden");
-    view.classList.remove("hidden");
-    view.scrollIntoView({ behavior: "smooth", block: "start" });
-    renderMemberCoreCards(currentUser, currentProfileData, currentProfileSource);
-  });
-  $("close-member-space")?.addEventListener("click", () => {
-    view.classList.add("hidden");
-    grid.classList.remove("hidden");
-    $("experience-area").scrollIntoView({ behavior: "smooth", block: "start" });
-  });
-}
-
-function setupCommunity() {
-  setupCommunityReader();
-  const slot = $("community-membership-slot");
-  const joinCard = $("member-join-card");
-  if (slot && joinCard && joinCard.parentElement !== slot) {
-    slot.append(joinCard);
-    const action = document.querySelector('[data-community-action="join"]');
-    action?.addEventListener("click", event => {
-      event.preventDefault();
-      joinCard.scrollIntoView({ behavior: "smooth", block: "center" });
-    });
-  }
-}
-
 function renderMemberJoinState(state, details = {}) {
   memberRequestState = state;
   const title = $("member-join-title");
@@ -316,10 +297,6 @@ async function loadMemberJoinRequests() {
 
 function showSignedOut() {
   currentUser = null;
-  currentProfileData = null;
-  currentProfileSource = null;
-  renderMemberProfileCard(null, null, null);
-  renderMemberProgressCard(null);
   renderMemberJoinState("signed_out");
   showAdminAccess(false);
   setCreationAccess(false);
@@ -350,9 +327,6 @@ async function showSignedIn(user) {
   $("profile-name").textContent = user.displayName || "Chưa thiết lập";
   try {
     const result = await readExistingProfile(user.uid);
-    currentProfileData = result.data || null;
-    currentProfileSource = result.collectionName || null;
-    renderMemberCoreCards(user, currentProfileData, currentProfileSource);
     if (result.data) {
       const resolved = resolveRole(result.data);
       setCreationAccess((ROLE_LEVEL[resolved.role] ?? 0) >= ROLE_LEVEL.contributor && resolved.status === "approved");
@@ -643,9 +617,6 @@ onAuthStateChanged(auth, async user => {
   }
 });
 
-setupCommunity();
-setupMemberSpace();
-
 document.querySelectorAll("[data-area]").forEach(button => {
   button.addEventListener("click", () => {
     const area = button.dataset.area;
@@ -727,6 +698,8 @@ $("backfill-missing-idm")?.addEventListener("click", async event => {
     $("check-missing-idm").disabled = false;
   }
 });
+
+setupSocialSpace();
 
 let initialArea = "experience";
 try {
