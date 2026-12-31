@@ -16,6 +16,15 @@ let accountCache = [];
 let isAdmin = false;
 let currentUser = null;
 let memberRequestState = "signed_out";
+let canAccessCreation = false;
+const ROLE_LEVEL = { guest: 0, member: 1, contributor: 2, creator: 3, ceo: 4, admin: 5, founder: 6 };
+
+function setCreationAccess(enabled) {
+  canAccessCreation = Boolean(enabled);
+  $("creation-nav").classList.toggle("hidden", !canAccessCreation);
+  $("open-creation-button").classList.toggle("hidden", !canAccessCreation);
+  if (!canAccessCreation && !$("creation-area").classList.contains("hidden")) setActiveArea("experience");
+}
 
 function toast(message) {
   const el = $("toast");
@@ -36,7 +45,7 @@ const AREA_STORAGE_KEY = "xnc-next-active-area";
 
 function setActiveArea(area, { persist = true } = {}) {
   const allowedArea = area === "admin" && isAdmin ? "admin"
-    : area === "creation" ? "creation" : "experience";
+    : area === "creation" && canAccessCreation ? "creation" : "experience";
 
   document.querySelectorAll("[data-tab-panel]").forEach(panel => {
     panel.classList.toggle("hidden", panel.dataset.tabPanel !== allowedArea);
@@ -150,6 +159,7 @@ function showSignedOut() {
   currentUser = null;
   renderMemberJoinState("signed_out");
   showAdminAccess(false);
+  setCreationAccess(false);
   loginButton.classList.remove("hidden");
   $("account-chip").classList.add("hidden");
   $("session-title").textContent = "Chưa đăng nhập";
@@ -179,6 +189,7 @@ async function showSignedIn(user) {
     const result = await readExistingProfile(user.uid);
     if (result.data) {
       const resolved = resolveRole(result.data);
+      setCreationAccess((ROLE_LEVEL[resolved.role] ?? 0) >= ROLE_LEVEL.contributor && resolved.status === "approved");
       $("profile-source").textContent = result.collectionName;
       $("profile-role").textContent = resolved.role;
       $("profile-role-status").textContent = resolved.status;
@@ -187,6 +198,7 @@ async function showSignedIn(user) {
       const tokenResult = await user.getIdTokenResult();
       showAdminAccess((String(user.email || "").toLowerCase() === BOOTSTRAP_ADMIN_EMAIL && user.emailVerified) || tokenResult.claims.xncAdmin === true);
     } else {
+      setCreationAccess(false);
       $("profile-source").textContent = "Không tìm thấy";
       $("profile-role").textContent = "guest (mặc định hiển thị)";
       $("profile-role-status").textContent = "Chưa có hồ sơ";
@@ -198,6 +210,7 @@ async function showSignedIn(user) {
     if (isAdmin) await loadAccounts();
   } catch (error) {
     console.error("Profile read failed:", error);
+    setCreationAccess(false);
     $("profile-source").textContent = "Đọc thất bại";
     $("profile-status").textContent = "Hồ sơ: lỗi truy cập";
     $("profile-message").textContent = `Không đọc được hồ sơ: ${error.code || error.message}. Kiểm tra Firestore Rules.`;
@@ -377,6 +390,7 @@ document.querySelectorAll("[data-area]").forEach(button => {
   button.addEventListener("click", () => {
     const area = button.dataset.area;
     if (area === "admin" && !isAdmin) return toast("Bạn không có quyền truy cập Admin.");
+    if (area === "creation" && !canAccessCreation) return toast("Creation chỉ dành cho Contributor trở lên đã được duyệt.");
     setActiveArea(area);
     if (area === "admin" && isAdmin) { if (!accountCache.length) loadAccounts(); loadMemberJoinRequests(); }
   });
@@ -399,6 +413,7 @@ document.querySelectorAll(".nav-item").forEach(tab => {
     if (event.key === "End") nextIndex = visibleTabs.length - 1;
     const nextTab = visibleTabs[nextIndex];
     nextTab.focus();
+    if (nextTab.dataset.area === "creation" && !canAccessCreation) return;
     setActiveArea(nextTab.dataset.area);
     if (nextTab.dataset.area === "admin" && isAdmin) { if (!accountCache.length) loadAccounts(); loadMemberJoinRequests(); }
   });
