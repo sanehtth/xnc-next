@@ -46,13 +46,102 @@ function setupSocialSpace() {
   const open = $("open-social-space");
   if (!space || !open || space.dataset.ready === "true") return;
   space.dataset.ready = "true";
+  const friendsPanel = space.querySelector('[data-social-panel="friends"]');
+  const chatPanel = space.querySelector('[data-social-panel="chat"]');
+  if (friendsPanel) {
+    friendsPanel.innerHTML = `
+      <div class="social-panel-intro"><div><h3 id="social-friends-title">Kết nối bạn bè</h3><p>Tìm thành viên XNC bằng tên hiển thị hoặc IDM. Chỉ tài khoản Member đang hoạt động mới sử dụng được.</p></div><span class="social-status" id="friends-status">Đang chờ đăng nhập</span></div>
+      <div class="friends-test-tools">
+        <label for="friend-search-input">Tìm thành viên</label>
+        <div class="friends-search-row"><input id="friend-search-input" type="search" maxlength="80" placeholder="Nhập nickname hoặc IDM…"><button class="button button-primary" id="friend-search-button" type="button">Tìm</button></div>
+        <div id="friend-search-results" class="friends-list" aria-live="polite"></div>
+      </div>
+      <div class="friends-columns">
+        <section class="friends-list-section"><h4>Lời mời nhận được <span id="friend-incoming-count">0</span></h4><div id="friend-incoming-list" class="friends-list"></div></section>
+        <section class="friends-list-section"><h4>Lời mời đã gửi <span id="friend-outgoing-count">0</span></h4><div id="friend-outgoing-list" class="friends-list"></div></section>
+        <section class="friends-list-section"><h4>Bạn bè <span id="friend-list-count">0</span></h4><div id="friend-list" class="friends-list"></div></section>
+      </div>
+      <p class="social-safety-note">Lời mời và quan hệ bạn bè được xử lý phía máy chủ. Không chia sẻ email hoặc thông tin riêng tư trong kết quả tìm kiếm.</p>`;
+  }
+  if (chatPanel) {
+    chatPanel.innerHTML = `<div class="social-panel-intro"><div><h3 id="social-chat-title">Tin nhắn riêng</h3><p>Chat sẽ được mở sau khi Friends MVP được kiểm tra và nghiệm thu.</p></div><span class="social-status">Giai đoạn tiếp theo</span></div><div class="social-empty"><span>✉</span><strong>Hộp thư XNC</strong><p>Chưa kích hoạt backend nhắn tin trong bản test này.</p></div>`;
+  }
   const show = tab => {
     space.querySelectorAll("[data-social-panel]").forEach(panel => panel.classList.toggle("hidden", panel.dataset.socialPanel !== tab));
     space.querySelectorAll("[data-social-tab]").forEach(button => { const active = button.dataset.socialTab === tab; button.classList.toggle("active", active); button.setAttribute("aria-selected", String(active)); });
   };
-  open.addEventListener("click", () => { space.classList.remove("hidden"); open.closest(".module-grid")?.classList.add("hidden"); show("friends"); space.scrollIntoView({ behavior: "smooth", block: "start" }); });
+  open.addEventListener("click", () => { space.classList.remove("hidden"); open.closest(".module-grid")?.classList.add("hidden"); show("friends"); space.scrollIntoView({ behavior: "smooth", block: "start" }); refresh(); });
   $("close-social-space")?.addEventListener("click", () => { space.classList.add("hidden"); open.closest(".module-grid")?.classList.remove("hidden"); open.focus(); });
   space.querySelectorAll("[data-social-tab]").forEach(button => button.addEventListener("click", () => show(button.dataset.socialTab)));
+
+  const runFriends = async data => (await callable("xncFriends")(data)).data;
+  const status = $("friends-status");
+  const esc = value => escapeHTML(String(value ?? ""));
+  const renderItems = (hostId, items, type) => {
+    const host = $(hostId);
+    if (!host) return;
+    if (!items.length) { host.innerHTML = '<p class="friends-empty">Chưa có dữ liệu.</p>'; return; }
+    host.innerHTML = items.map(item => {
+      const label = `<div class="friend-person"><strong>${esc(item.displayName)}</strong><small>${esc(item.idm || item.uid)}</small></div>`;
+      let action = "";
+      if (type === "incoming") action = `<button class="button button-primary" data-friend-action="accept" data-id="${esc(item.requestId)}">Chấp nhận</button><button class="button button-outline" data-friend-action="reject" data-id="${esc(item.requestId)}">Từ chối</button>`;
+      if (type === "outgoing") action = `<button class="button button-outline" data-friend-action="cancel" data-id="${esc(item.requestId)}">Thu hồi</button>`;
+      if (type === "friends") action = `<button class="button button-outline" data-friend-action="unfriend" data-uid="${esc(item.uid)}">Hủy kết bạn</button>`;
+      if (type === "search") action = `<button class="button button-primary" data-friend-action="send" data-uid="${esc(item.uid)}">Kết bạn</button>`;
+      return `<div class="friend-row">${label}<div class="friend-actions">${action}</div></div>`;
+    }).join("");
+  };
+  const refresh = async () => {
+    if (!currentUser) { status.textContent = "Vui lòng đăng nhập"; return; }
+    status.textContent = "Đang tải…";
+    try {
+      const data = await runFriends({ action: "list" });
+      $("friend-incoming-count").textContent = data.incoming.length;
+      $("friend-outgoing-count").textContent = data.outgoing.length;
+      $("friend-list-count").textContent = data.friends.length;
+      renderItems("friend-incoming-list", data.incoming, "incoming");
+      renderItems("friend-outgoing-list", data.outgoing, "outgoing");
+      renderItems("friend-list", data.friends, "friends");
+      status.textContent = "Đã kết nối Friends";
+    } catch (error) {
+      status.textContent = "Chưa thể tải dữ liệu";
+      toast(`Friends: ${error.message || error.code}`);
+    }
+  };
+  const search = async () => {
+    const term = $("friend-search-input").value.trim();
+    const host = $("friend-search-results");
+    if (term.length < 2) { host.innerHTML = '<p class="friends-empty">Nhập ít nhất 2 ký tự.</p>'; return; }
+    host.textContent = "Đang tìm thành viên…";
+    try {
+      const data = await runFriends({ action: "search", term });
+      renderItems("friend-search-results", data.results, "search");
+      if (!data.results.length) host.textContent = "Không tìm thấy thành viên phù hợp.";
+    } catch (error) { host.textContent = `Không tìm được: ${error.message || error.code}`; }
+  };
+  $("friend-search-button")?.addEventListener("click", search);
+  $("friend-search-input")?.addEventListener("keydown", event => { if (event.key === "Enter") search(); });
+  friendsPanel?.addEventListener("click", async event => {
+    const button = event.target.closest("[data-friend-action]");
+    if (!button) return;
+    button.disabled = true;
+    try {
+      const action = button.dataset.friendAction;
+      if (action === "accept" || action === "reject") await runFriends({ action: "respond", requestId: button.dataset.id, decision: action });
+      else if (action === "cancel") await runFriends({ action: "cancel", requestId: button.dataset.id });
+      else if (action === "send") await runFriends({ action: "send", targetUid: button.dataset.uid });
+      else if (action === "unfriend") {
+        if (!window.confirm("Bạn muốn hủy kết bạn với thành viên này?")) return;
+        await runFriends({ action: "unfriend", targetUid: button.dataset.uid });
+      }
+      toast("Đã cập nhật lời mời / danh sách bạn bè.");
+      await refresh();
+      if (action === "send") await search();
+    } catch (error) {
+      toast(error.message || error.code || "Không thực hiện được thao tác.");
+      button.disabled = false;
+    }
+  });
 }
 
 const loginButton = $("login-button");
