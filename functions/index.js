@@ -169,7 +169,6 @@ async function autoApproveDueMemberRequests() {
           xp: Number(old.xp ?? stats.xp ?? 0), level: Number(old.level ?? stats.level ?? 1),
           coin: Number(old.coin ?? stats.coin ?? 100),
           contributionPoints: Number(old.contributionPoints ?? stats.contributionPoints ?? 0),
-          stats: { ...stats, xp: Number(old.xp ?? stats.xp ?? 0), level: Number(old.level ?? stats.level ?? 1), coin: Number(old.coin ?? stats.coin ?? 100), contributionPoints: Number(old.contributionPoints ?? stats.contributionPoints ?? 0) },
           metrics: normalizeMetricObject(old.metrics),
           traits: { ...INITIAL_BEHAVIOR_PROFILE.traits, ...(old.traits || {}) },
           memberRequest: { ...(old.memberRequest || {}), status: 'approved', submittedAt: q.submittedAt || now, reviewedAt: now, reviewedBy: 'system_auto', reviewNote: 'Tự động duyệt sau 4 giờ.' },
@@ -206,7 +205,6 @@ function getMemberTemplateDefaults(roleValue = 'member', statusValue = 'pending'
   const stage = role === 'guest' ? 'guest' : status === 'approved' ? 'member_approved' : status === 'rejected' ? 'member_rejected' : 'member_pending';
   return {
     permissions: { wall_post: true, submit_content: false, publish_content: false, approve_member: false, view_reports: false, import_export: false, shop_transactions: false, view_creator: ['contributor','creator','ceo','admin','founder'].includes(role) },
-    stats: { coin: 100, level: 1, xp: 0, contributionPoints: 0 },
     metrics: { fi: 0, pi: 0, piStar: 0 },
     traits: { competitiveness: 0, creativity: 0, perfectionism: 0, playfulness: 0, selfImprovement: 0, sociability: 0 },
     times: { CS: 0, GV: 0, TTF: 0 },
@@ -317,8 +315,6 @@ exports.repairSelectedXncAccountProfiles = onCall({ region: REGION, timeoutSecon
         const nested = {};
         for (const [key, fallback] of Object.entries(values)) {
           if (!isMissingMemberValue(current[key])) continue;
-          // Keep existing top-level balances as the source of truth when repairing stats.
-          if (group === 'stats' && !isMissingMemberValue(member[key])) { nested[key] = member[key]; continue; }
           nested[key] = fallback;
         }
         if (Object.keys(nested).length) memberPatch[group] = { ...current, ...nested };
@@ -337,15 +333,14 @@ exports.repairSelectedXncAccountProfiles = onCall({ region: REGION, timeoutSecon
       for (const [key, fallback] of Object.entries(identityDefaults)) {
         if (isMissingMemberValue(member[key])) memberPatch[key] = fallback;
       }
-      // Legacy top-level balances mirror stats only when absent; never reset an existing value.
+      // Migrate legacy nested balances only when the canonical top-level value is absent.
       const oldStats = member.stats && typeof member.stats === 'object' ? member.stats : {};
-      const balanceDefaults = {
-        xp: !isMissingMemberValue(oldStats.xp) ? oldStats.xp : 0,
-        level: !isMissingMemberValue(oldStats.level) ? oldStats.level : 1,
-        coin: !isMissingMemberValue(oldStats.coin) ? oldStats.coin : 100,
-        contributionPoints: !isMissingMemberValue(oldStats.contributionPoints) ? oldStats.contributionPoints : 0
-      };
-      for (const [key, fallback] of Object.entries(balanceDefaults)) if (isMissingMemberValue(member[key])) memberPatch[key] = fallback;
+      const balanceDefaults = { xp: 0, level: 1, coin: 100, contributionPoints: 0 };
+      for (const [key, fallback] of Object.entries(balanceDefaults)) {
+        if (isMissingMemberValue(member[key])) memberPatch[key] = !isMissingMemberValue(oldStats[key]) ? oldStats[key] : fallback;
+      }
+      // Remove the deprecated duplicate container after values have been preserved at top level.
+      if (member.stats && typeof member.stats === 'object') memberPatch.stats = FieldValue.delete();
       const behavior = userData.behavior && typeof userData.behavior === 'object' ? userData.behavior : {};
       const behaviorPatch = {};
       for (const [key, value] of Object.entries(INITIAL_BEHAVIOR_PROFILE)) {
@@ -517,11 +512,7 @@ exports.backfillApprovedMembers = onCall({ region: REGION, timeoutSeconds: 540, 
           const current = old[group] && typeof old[group] === 'object' ? old[group] : {};
           for (const [key, value] of Object.entries(defaults)) if (isMissingMemberValue(current[key])) patch[`${group}.${key}`] = value;
         }
-        const stats = old.stats && typeof old.stats === 'object' ? old.stats : {};
-        for (const key of ['coin', 'level', 'xp', 'contributionPoints']) {
-          const value = numDefaults[key];
-          if (isMissingMemberValue(stats[key])) patch[`stats.${key}`] = value;
-        }
+        if (old.stats && typeof old.stats === 'object') patch.stats = FieldValue.delete();
         if (!old.approvedAt) patch.approvedAt = now;
         if (!old.createdAt) patch.createdAt = now;
         patch.updatedAt = now;
@@ -825,8 +816,6 @@ exports.reviewMemberJoinRequest = onCall({ region: REGION }, async request => {
         level,
         coin,
         contributionPoints,
-        // Keep the nested template structure in sync for template-based consumers.
-        stats: { ...oldStats, xp, level, coin, contributionPoints },
         metrics: normalizeMetricObject(oldMetrics),
         traits: {
           competitiveness: 0, creativity: 0, perfectionism: 0,
@@ -1687,9 +1676,6 @@ exports.checkInDaily = onCall({ region: REGION }, async request => {
       xp: nextXp,
       coin: nextCoin,
       contributionPoints: nextCp,
-      'stats.xp': nextXp,
-      'stats.coin': nextCoin,
-      'stats.contributionPoints': nextCp,
       attendance: {
         lastDateKey: todayKey,
         lastDay: cycleDay,
@@ -1841,8 +1827,7 @@ exports.initializeXncAccountProfiles = onCall({ region: REGION, timeoutSeconds: 
         approvedBy: { uid: '', email: '' },
         permissions: { wall_post: true, submit_content: false, publish_content: false, approve_member: false, view_reports: false, import_export: false, shop_transactions: false, view_creator: ['contributor','creator','ceo','admin','founder'].includes(role) },
         xp: 0, level: 1, coin: 100, contributionPoints: 0,
-        stats: { coin: 100, level: 1, xp: 0, contributionPoints: 0 },
-        metrics: { fi: 0, pi: 0, piStar: 0 },
+            metrics: { fi: 0, pi: 0, piStar: 0 },
         traits: { competitiveness: 0, creativity: 0, perfectionism: 0, playfulness: 0, selfImprovement: 0, sociability: 0 },
         times: { CS: 0, GV: 0, TTF: 0 },
         adminIndicators: { contributionPoints: 0 },
@@ -1851,8 +1836,15 @@ exports.initializeXncAccountProfiles = onCall({ region: REGION, timeoutSeconds: 
       };
       // Existing values always win. Fill only absent fields and nested template members.
       const patch = {};
+      const legacyStats = old.stats && typeof old.stats === 'object' ? old.stats : {};
+      for (const key of ['xp','level','coin','contributionPoints']) {
+        if (old[key] === undefined || old[key] === null || old[key] === '') {
+          patch[key] = legacyStats[key] !== undefined && legacyStats[key] !== null ? legacyStats[key] : ({ xp: 0, level: 1, coin: 100, contributionPoints: 0 }[key]);
+        }
+      }
+      if (old.stats && typeof old.stats === 'object') patch.stats = FieldValue.delete();
       for (const [key, value] of Object.entries(defaults)) {
-        if (key === 'permissions' || key === 'stats' || key === 'metrics' || key === 'traits' || key === 'times' || key === 'adminIndicators') {
+        if (key === 'permissions' || key === 'metrics' || key === 'traits' || key === 'times' || key === 'adminIndicators') {
           const current = old[key] && typeof old[key] === 'object' ? old[key] : {};
           const merged = key === 'metrics' ? normalizeMetricObject(current) : { ...value, ...current };
           if (!profileSnap.exists || !Object.keys(current).length || Object.keys(value).some(k => current[k] === undefined || current[k] === null || current[k] === '')) patch[key] = merged;

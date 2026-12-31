@@ -28,12 +28,6 @@
     "shop_transactions": false,
     "view_creator": false
   },
-  "stats": {
-    "coin": 100,
-    "level": 1,
-    "xp": 0,
-    "contributionPoints": 0
-  },
   "coin": 100,
   "level": 1,
   "xp": 0,
@@ -116,6 +110,18 @@
       "permissions",
       "behavior"
     ],
-    "notes": "Template V2 is a schema/default reference. fieldPolicy is metadata and is not written as member profile data."
+    "notes": "Template V2 is a schema/default reference. fieldPolicy is metadata and is not written as member profile data.",
+    "deprecated": [
+      "stats.coin",
+      "stats.xp",
+      "stats.level",
+      "stats.contributionPoints"
+    ],
+    "canonicalBalances": [
+      "coin",
+      "xp",
+      "level",
+      "contributionPoints"
+    ]
   }
 }
