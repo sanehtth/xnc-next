@@ -321,7 +321,6 @@ service cloud.firestore {
       allow create, update, delete: if isOwner(uid) && isCeoOrAbove();
     }
 
-
     // ============================================================
     // XNC SHARED CORE — FRIENDS MVP
     // Client reads are scoped to the signed-in user's own requests
@@ -343,6 +342,7 @@ service cloud.firestore {
       allow get, list: if isOwner(uid);
       allow create, update, delete: if false;
     }
+
 
     // ============================================================
     // REGISTRIES — published records for active members; management
