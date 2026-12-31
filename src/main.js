@@ -114,7 +114,32 @@ function showAdminAccess(enabled) {
   }
 }
 
+function setupCommunityReader() {
+  const content = $("reader-content");
+  if (!content || content.dataset.readerReady === "true") return;
+  content.dataset.readerReady = "true";
+  let fontSize = 0;
+  const applyFont = () => {
+    content.classList.toggle("reader-size-small", fontSize < 0);
+    content.classList.toggle("reader-size-large", fontSize > 0);
+  };
+  $("reader-font-down")?.addEventListener("click", () => { fontSize = Math.max(-1, fontSize - 1); applyFont(); });
+  $("reader-font-up")?.addEventListener("click", () => { fontSize = Math.min(1, fontSize + 1); applyFont(); });
+  $("reader-focus")?.addEventListener("click", event => {
+    const active = document.body.classList.toggle("reader-focus-mode");
+    event.currentTarget.setAttribute("aria-pressed", String(active));
+    event.currentTarget.textContent = active ? "Thoát chế độ đọc" : "Tập trung đọc";
+  });
+  $("guideline-search")?.addEventListener("input", event => {
+    const query = event.currentTarget.value.trim().toLocaleLowerCase("vi");
+    content.querySelectorAll(".reader-chapter").forEach(chapter => {
+      chapter.classList.toggle("search-hidden", Boolean(query) && !chapter.textContent.toLocaleLowerCase("vi").includes(query));
+    });
+  });
+}
+
 function setupCommunity() {
+  setupCommunityReader();
   const slot = $("community-membership-slot");
   const joinCard = $("member-join-card");
   if (slot && joinCard && joinCard.parentElement !== slot) {
