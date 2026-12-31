@@ -1978,8 +1978,10 @@ exports.xncChat = onCall({ region: REGION, maxInstances: 10 }, async request => 
   const targetUid = cleanString(request.data?.targetUid, 128);
   const body = cleanString(request.data?.text, 2000);
   if (!targetUid || targetUid === uid) throw new HttpsError('invalid-argument', 'Người nhận không hợp lệ.');
-  if (!body || !body.trim()) throw new HttpsError('invalid-argument', 'Tin nhắn không được để trống.');
-  if (body.length > 2000) throw new HttpsError('invalid-argument', 'Tin nhắn tối đa 2.000 ký tự.');
+  if (action === 'send') {
+    if (!body || !body.trim()) throw new HttpsError('invalid-argument', 'Tin nhắn không được để trống.');
+    if (body.length > 2000) throw new HttpsError('invalid-argument', 'Tin nhắn tối đa 2.000 ký tự.');
+  }
 
   const targetProfile = await profile(targetUid);
   const targetRole = String(targetProfile.role || targetProfile.membership?.role || '').toLowerCase();
