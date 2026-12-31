@@ -228,14 +228,7 @@ function getMissingMemberFields(data = {}) {
   const defaults = getMemberTemplateDefaults(data.role || 'member', data.status || 'pending');
   for (const [group, values] of Object.entries(defaults)) {
     const current = data[group] && typeof data[group] === 'object' ? data[group] : {};
-    if (group === 'metrics') {
-      const aliases = { fi: 'FI', pi: 'PI', piStar: 'PIStar' };
-      for (const key of Object.keys(values)) {
-        if (isMissingMemberValue(current[key]) && isMissingMemberValue(current[aliases[key]])) missing.push(`${group}.${key}`);
-      }
-    } else {
-      for (const key of Object.keys(values)) if (isMissingMemberValue(current[key])) missing.push(`${group}.${key}`);
-    }
+    for (const key of Object.keys(values)) if (isMissingMemberValue(current[key])) missing.push(`${group}.${key}`);
   }
   for (const key of ['uid', 'email', 'displayName', 'nickname', 'photoURL', 'provider', 'role', 'status', 'accountStatus']) {
     if (isMissingMemberValue(data[key])) missing.push(key);
@@ -289,11 +282,7 @@ exports.auditSelectedXncAccountProfiles = onCall({ region: REGION, timeoutSecond
     const member = memberSnap.exists ? memberSnap.data() : null;
     const profile = userSnap.exists ? userSnap.data() : null;
     const memberMissing = member ? getMissingMemberFields(member).filter(field => field !== 'idm' && !field.startsWith('approvedBy.')) : ['memberRequests document'];
-    const behaviorMissing = profile ? collectMissingObjectFields(profile.behavior, INITIAL_BEHAVIOR_PROFILE, 'behavior').filter(field => !['behavior.metrics.fi','behavior.metrics.pi','behavior.metrics.piStar'].includes(field) || (() => {
-      const metrics = profile.behavior?.metrics || {};
-      const alias = { 'behavior.metrics.fi': 'FI', 'behavior.metrics.pi': 'PI', 'behavior.metrics.piStar': 'PIStar' }[field];
-      return isMissingMemberValue(metrics[alias]);
-    })()) : ['users document'];
+    const behaviorMissing = profile ? collectMissingObjectFields(profile.behavior, INITIAL_BEHAVIOR_PROFILE, 'behavior') : ['users document'];
     const userMissing = profile ? ['uid','email','displayName','photoURL','provider'].filter(k => isMissingMemberValue(profile[k])) : [];
     const accountStatus = String(member?.accountStatus || profile?.accountStatus || 'active').toLowerCase();
     const blocked = ['locked','blocked'].includes(accountStatus) || (accountStatus === 'suspended' && (() => { const t = member?.suspendedUntil?.toMillis?.() ?? (member?.suspendedUntil ? new Date(member.suspendedUntil).getTime() : 0); return t > Date.now(); })());
@@ -329,10 +318,6 @@ exports.repairSelectedXncAccountProfiles = onCall({ region: REGION, timeoutSecon
       const memberPatch = {};
       for (const [group, values] of Object.entries(defaults)) {
         const current = member[group] && typeof member[group] === 'object' ? member[group] : {};
-        if (group === 'metrics') {
-          memberPatch.metrics = normalizeMetricObject(current);
-          continue;
-        }
         const nested = {};
         for (const [key, fallback] of Object.entries(values)) {
           if (!isMissingMemberValue(current[key])) continue;
@@ -361,11 +346,7 @@ exports.repairSelectedXncAccountProfiles = onCall({ region: REGION, timeoutSecon
         if (isMissingMemberValue(member[key])) memberPatch[key] = !isMissingMemberValue(oldStats[key]) ? oldStats[key] : fallback;
       }
       // Remove deprecated duplicate balances only after canonical top-level values are preserved.
-      if (member.stats && typeof member.stats === 'object') {
-        const remainingStats = { ...member.stats };
-        for (const key of ['xp', 'level', 'coin', 'contributionPoints', 'cp']) delete remainingStats[key];
-        memberPatch.stats = Object.keys(remainingStats).length ? remainingStats : FieldValue.delete();
-      }
+      if (member.stats && typeof member.stats === 'object') memberPatch.stats = FieldValue.delete();
       if (member.adminIndicators && typeof member.adminIndicators === 'object' && Object.prototype.hasOwnProperty.call(member.adminIndicators, 'contributionPoints')) {
         const cleanIndicators = { ...member.adminIndicators };
         delete cleanIndicators.contributionPoints;
@@ -383,9 +364,7 @@ exports.repairSelectedXncAccountProfiles = onCall({ region: REGION, timeoutSecon
       }
       const userPatch = {};
       for (const [key, value] of Object.entries({ uid, email: authUser.email || '', displayName: authUser.displayName || authUser.email || '', photoURL: authUser.photoURL || '', provider: 'google' })) if (isMissingMemberValue(userData[key])) userPatch[key] = value;
-      if (Object.keys(behaviorPatch).length || (behavior.metrics && typeof behavior.metrics === 'object')) {
-        userPatch.behavior = { ...behavior, ...behaviorPatch, metrics: normalizeMetricObject({ ...(behavior.metrics || {}), ...(behaviorPatch.metrics || {}) }) };
-      }
+      if (Object.keys(behaviorPatch).length) userPatch.behavior = { ...behavior, ...behaviorPatch };
       const changed = Object.keys(memberPatch).length || Object.keys(userPatch).length;
       if (Object.keys(memberPatch).length) { memberPatch.updatedAt = FieldValue.serverTimestamp(); tx.set(memberRef, memberPatch, { merge: true }); }
       if (Object.keys(userPatch).length) { if (!userSnap.exists) userPatch.createdAt = FieldValue.serverTimestamp(); userPatch.updatedAt = FieldValue.serverTimestamp(); tx.set(userRef, userPatch, { merge: true }); }
@@ -544,11 +523,7 @@ exports.backfillApprovedMembers = onCall({ region: REGION, timeoutSeconds: 540, 
           const current = old[group] && typeof old[group] === 'object' ? old[group] : {};
           for (const [key, value] of Object.entries(defaults)) if (isMissingMemberValue(current[key])) patch[`${group}.${key}`] = value;
         }
-        if (old.stats && typeof old.stats === 'object') {
-        const remainingStats = { ...old.stats };
-        for (const key of ['xp', 'level', 'coin', 'contributionPoints', 'cp']) delete remainingStats[key];
-        patch.stats = Object.keys(remainingStats).length ? remainingStats : FieldValue.delete();
-      }
+        if (old.stats && typeof old.stats === 'object') patch.stats = FieldValue.delete();
         if (!old.approvedAt) patch.approvedAt = now;
         if (!old.createdAt) patch.createdAt = now;
         patch.updatedAt = now;
@@ -785,12 +760,10 @@ exports.reviewMemberJoinRequest = onCall({ region: REGION }, async request => {
     if (decision === 'approve') {
       const old = profileSnap.exists ? profileSnap.data() : {};
       const oldStats = old.stats && typeof old.stats === 'object' ? old.stats : {};
-      const resolvedStatus = role === 'guest' ? 'none' : (old.status || sourceData.status || 'pending');
-      const stage = role === 'guest' ? 'guest' : resolvedStatus === 'approved' ? 'member_approved' : resolvedStatus === 'rejected' ? 'member_rejected' : 'member_pending';
       const oldPermissions = old.permissions && typeof old.permissions === 'object' ? old.permissions : {};
-      const oldMetrics = sourceData.metrics && typeof sourceData.metrics === 'object' ? sourceData.metrics : {};
-      const oldTraits = sourceData.traits && typeof sourceData.traits === 'object' ? sourceData.traits : {};
-      const oldTimes = sourceData.times && typeof sourceData.times === 'object' ? sourceData.times : {};
+      const oldMetrics = old.metrics && typeof old.metrics === 'object' ? old.metrics : {};
+      const oldTraits = old.traits && typeof old.traits === 'object' ? old.traits : {};
+      const oldTimes = old.times && typeof old.times === 'object' ? old.times : {};
 
       // Keep and lock any existing XNC-prefixed IDM. Migrate legacy joinCode/joincode into canonical `idm`.
       let idm = getExistingIdm(old);
@@ -1834,12 +1807,6 @@ exports.listXncAccounts = onCall({ region: REGION, timeoutSeconds: 120 }, async 
         lastSignInTime: user.metadata.lastSignInTime || '',
         role,
         status,
-        idm: getExistingIdm(profile),
-        accountStatus: String(profile.accountStatus || 'active'),
-        xp: Number(profile.xp ?? profile.stats?.xp ?? 0),
-        level: Number(profile.level ?? profile.stats?.level ?? 1),
-        coin: Number(profile.coin ?? profile.stats?.coin ?? 0),
-        contributionPoints: Number(profile.contributionPoints ?? profile.cp ?? profile.stats?.contributionPoints ?? profile.stats?.cp ?? 0),
         hasMemberRequest: memberMap.has(user.uid),
         profileSource: memberMap.has(user.uid) ? 'memberRequests' : usersMap.has(user.uid) ? 'users' : legacyMap.has(user.uid) ? 'người dùng' : 'none'
       };
@@ -1861,28 +1828,21 @@ exports.initializeXncAccountProfiles = onCall({ region: REGION, timeoutSeconds: 
     if (String(user.email || '').toLowerCase() === XNC_BOOTSTRAP_ADMIN_EMAIL) role = 'admin';
     const ref = db.doc(`memberRequests/${uid}`);
     const userRef = db.doc(`users/${uid}`);
-    const legacyRef = db.doc(`người dùng/${uid}`);
     const outcome = await db.runTransaction(async tx => {
-      const [profileSnap, userSnap, legacySnap] = await Promise.all([tx.get(ref), tx.get(userRef), tx.get(legacyRef)]);
+      const [profileSnap, userSnap] = await Promise.all([tx.get(ref), tx.get(userRef)]);
       const old = profileSnap.exists ? profileSnap.data() : {};
-      const existingUser = userSnap.exists ? userSnap.data() : {};
-      const legacy = legacySnap.exists ? legacySnap.data() : {};
-      // Canonical memberRequests wins, then users, then the legacy Vietnamese collection.
-      const sourceData = { ...legacy, ...existingUser, ...old };
-      const oldStats = sourceData.stats && typeof sourceData.stats === 'object' ? sourceData.stats : {};
-      const resolvedStatus = role === 'guest' ? 'none' : (old.status || sourceData.status || 'pending');
-      const stage = role === 'guest' ? 'guest' : resolvedStatus === 'approved' ? 'member_approved' : resolvedStatus === 'rejected' ? 'member_rejected' : 'member_pending';
-      const oldMetrics = sourceData.metrics && typeof sourceData.metrics === 'object' ? sourceData.metrics : {};
-      const oldTraits = sourceData.traits && typeof sourceData.traits === 'object' ? sourceData.traits : {};
-      const oldTimes = sourceData.times && typeof sourceData.times === 'object' ? sourceData.times : {};
+      const oldStats = old.stats && typeof old.stats === 'object' ? old.stats : {};
+      const oldMetrics = old.metrics && typeof old.metrics === 'object' ? old.metrics : {};
+      const oldTraits = old.traits && typeof old.traits === 'object' ? old.traits : {};
+      const oldTimes = old.times && typeof old.times === 'object' ? old.times : {};
       const defaults = {
         uid,
-        email: sourceData.email || user.email || '',
-        displayName: sourceData.displayName || sourceData.name || user.displayName || user.email || 'Thành viên XNC',
-        nickname: sourceData.nickname || sourceData.displayName || user.displayName || user.email || 'Thành viên XNC',
-        photoURL: sourceData.photoURL || sourceData.avatar || user.photoURL || '', bio: sourceData.bio || '', provider: sourceData.provider || 'google',
-        role: sourceData.role || role, status: resolvedStatus, accountStatus: sourceData.accountStatus || 'active',
-        suspendedUntil: sourceData.suspendedUntil || null, requestedAt: sourceData.requestedAt || null, submittedAt: sourceData.submittedAt || sourceData.requestedAt || null, approvedAt: sourceData.approvedAt || null,
+        email: user.email || '',
+        displayName: user.displayName || user.email || 'Thành viên XNC',
+        nickname: user.displayName || user.email || 'Thành viên XNC',
+        photoURL: user.photoURL || '', bio: '', provider: 'google',
+        role, status: role === 'guest' ? 'none' : (old.status || 'pending'), accountStatus: old.accountStatus || 'active',
+        suspendedUntil: old.suspendedUntil || null, requestedAt: old.requestedAt || null, submittedAt: old.submittedAt || old.requestedAt || null, approvedAt: old.approvedAt || null,
         approvedBy: { uid: '', email: '' },
         permissions: { wall_post: true, submit_content: false, publish_content: false, approve_member: false, view_reports: false, import_export: false, shop_transactions: false, view_creator: ['contributor','creator','ceo','admin','founder'].includes(role) },
         xp: 0, level: 1, coin: 100, contributionPoints: 0,
@@ -1894,23 +1854,13 @@ exports.initializeXncAccountProfiles = onCall({ region: REGION, timeoutSeconds: 
       };
       // Existing values always win. Fill only absent fields and nested template members.
       const patch = {};
-      const legacyStats = sourceData.stats && typeof sourceData.stats === 'object' ? sourceData.stats : {};
+      const legacyStats = old.stats && typeof old.stats === 'object' ? old.stats : {};
       for (const key of ['xp','level','coin','contributionPoints']) {
         if (old[key] === undefined || old[key] === null || old[key] === '') {
-          const sourceValue = sourceData[key] ?? (key === 'contributionPoints' ? (sourceData.cp ?? legacyStats.contributionPoints ?? legacyStats.cp) : legacyStats[key]);
-          patch[key] = sourceValue !== undefined && sourceValue !== null && sourceValue !== '' ? sourceValue : ({ xp: 0, level: 1, coin: 100, contributionPoints: 0 }[key]);
+          patch[key] = legacyStats[key] !== undefined && legacyStats[key] !== null ? legacyStats[key] : ({ xp: 0, level: 1, coin: 100, contributionPoints: 0 }[key]);
         }
       }
-      const sourceIdm = getExistingIdm(sourceData);
-      if (isMissingMemberValue(old.idm) && sourceIdm) patch.idm = sourceIdm;
-      if (isMissingMemberValue(old.joinCode) && sourceIdm) patch.joinCode = sourceIdm;
-      if (isMissingMemberValue(old.joincode) && sourceIdm) patch.joincode = sourceIdm;
-      if (Object.keys(legacyStats).length) {
-        const remainingStats = { ...legacyStats };
-        for (const key of ['xp', 'level', 'coin', 'contributionPoints', 'cp']) delete remainingStats[key];
-        if (Object.keys(remainingStats).length) patch.stats = remainingStats;
-        else if (profileSnap.exists && old.stats) patch.stats = FieldValue.delete();
-      }
+      if (old.stats && typeof old.stats === 'object') patch.stats = FieldValue.delete();
       if (old.adminIndicators && typeof old.adminIndicators === 'object' && Object.prototype.hasOwnProperty.call(old.adminIndicators, 'contributionPoints')) {
         const cleanIndicators = { ...old.adminIndicators };
         delete cleanIndicators.contributionPoints;
@@ -1918,13 +1868,10 @@ exports.initializeXncAccountProfiles = onCall({ region: REGION, timeoutSeconds: 
       }
       for (const [key, value] of Object.entries(defaults)) {
         if (key === 'permissions' || key === 'metrics' || key === 'traits' || key === 'times') {
-          const current = { ...(sourceData[key] && typeof sourceData[key] === 'object' ? sourceData[key] : {}), ...(old[key] && typeof old[key] === 'object' ? old[key] : {}) };
+          const current = old[key] && typeof old[key] === 'object' ? old[key] : {};
           const merged = key === 'metrics' ? normalizeMetricObject(current) : { ...value, ...current };
-          if (key === 'metrics' || !profileSnap.exists || !Object.keys(current).length || Object.keys(value).some(k => current[k] === undefined || current[k] === null || current[k] === '')) patch[key] = merged;
-        } else if (old[key] === undefined || old[key] === null || old[key] === '') {
-          const sourceValue = sourceData[key];
-          patch[key] = sourceValue !== undefined && sourceValue !== null && sourceValue !== '' ? sourceValue : value;
-        }
+          if (!profileSnap.exists || !Object.keys(current).length || Object.keys(value).some(k => current[k] === undefined || current[k] === null || current[k] === '')) patch[key] = merged;
+        } else if (old[key] === undefined || old[key] === null || old[key] === '') patch[key] = value;
       }
       if (!profileSnap.exists) {
         patch.createdAt = FieldValue.serverTimestamp();
@@ -1933,6 +1880,7 @@ exports.initializeXncAccountProfiles = onCall({ region: REGION, timeoutSeconds: 
       }
       patch.updatedAt = FieldValue.serverTimestamp();
       tx.set(ref, patch, { merge: true });
+      const existingUser = userSnap.exists ? userSnap.data() : {};
       const behavior = existingUser.behavior && typeof existingUser.behavior === 'object' ? existingUser.behavior : {};
       const behaviorDefaults = INITIAL_BEHAVIOR_PROFILE;
       const userPatch = {

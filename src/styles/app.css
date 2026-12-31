@@ -37,10 +37,12 @@
 .audit-field-list code { font-size:.72rem; padding:3px 6px; border:1px solid var(--line,#405246); border-radius:6px; overflow-wrap:anywhere; }
 .profile-audit-check { width:18px; height:18px; accent-color:var(--accent,#9bd5a5); }
 
-/* Admin Center navigation: grouped entry points inspired by the legacy control center. */
-.admin-section-nav{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 22px;padding:10px;border:1px solid var(--line);border-radius:14px;background:rgba(5,17,11,.34);position:sticky;top:94px;z-index:8;backdrop-filter:blur(12px)}
-.admin-section-nav a{display:inline-flex;align-items:center;padding:10px 14px;border:1px solid var(--line);border-radius:999px;color:#cbd9ce;text-decoration:none;font-size:11px;font-weight:650}
-.admin-section-nav a:hover,.admin-section-nav a:focus-visible{background:rgba(168,215,169,.13);border-color:rgba(168,215,169,.45);color:#e8f5e8}
-.account-idm{display:inline-block;max-width:190px;overflow-wrap:anywhere;color:#cce9c7;font-size:10px}
-#admin-overview,#admin-members,#admin-integrity,#admin-approvals{scroll-margin-top:165px}
-@media(max-width:700px){.admin-section-nav{position:static}.admin-section-nav a{flex:1;justify-content:center;min-width:42%}}
+/* XNC brand logo */
+.brand-logo{display:block;width:64px;height:48px;object-fit:contain;object-position:left center;filter:drop-shadow(0 0 10px rgba(140,203,122,.16))}.brand{gap:10px}.hero-logo-art{display:grid;place-items:center;position:relative}.hero-brand-logo{display:block;width:min(100%,390px);height:auto;max-height:330px;object-fit:contain;filter:drop-shadow(0 0 24px rgba(140,203,122,.16))}
+@media(max-width:560px){.brand-logo{width:54px;height:40px}.hero-brand-logo{max-width:280px}}
+/* Admin Center inner tabs: one panel visible at a time */
+.admin-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0 22px;padding:7px;border:1px solid var(--line);border-radius:13px;background:rgba(5,15,9,.35)}
+.admin-tab{border:0;border-radius:9px;padding:11px 16px;background:transparent;color:var(--muted);font:600 12px 'DM Sans',sans-serif;cursor:pointer}
+.admin-tab.active{background:rgba(168,215,169,.16);color:#d7f0d7;box-shadow:inset 0 0 0 1px rgba(168,215,169,.18)}
+.admin-tab-panel[hidden]{display:none!important}
+@media(max-width:560px){.admin-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.admin-tab{padding:10px 8px}}
