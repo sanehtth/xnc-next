@@ -16,3 +16,6 @@ Cloud Functions added:
 The audit/repair actions require XNC Admin authorization and write an accountAuditLogs record for repairs.
 
 Important: deploy Firebase Functions as well as the Netlify frontend. The new buttons will not work until the two new callable functions are deployed.
+
+
+Metric schema normalization: XNC V2 uses only lowercase `fi`, `pi`, and `piStar`. Legacy uppercase aliases `FI`, `PI`, and `PIStar` are migrated to lowercase when the canonical field is absent, then removed from the normalized metrics object. Existing lowercase values take precedence to prevent overwriting current data.

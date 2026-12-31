@@ -39,9 +39,9 @@
   "xp": 0,
   "contributionPoints": 0,
   "metrics": {
-    "FI": 0,
-    "PI": 0,
-    "PIStar": 0
+    "fi": 0,
+    "pi": 0,
+    "piStar": 0
   },
   "traits": {
     "competitiveness": 0,
@@ -63,9 +63,9 @@
       "sociability": 0
     },
     "metrics": {
-      "FI": 0,
-      "PI": 0,
-      "PIStar": 0
+      "fi": 0,
+      "pi": 0,
+      "piStar": 0
     },
     "eventCount": 0
   },
@@ -85,5 +85,37 @@
     "autoApproveAfterHours": 4,
     "idmImmutable": true
   },
-  "source": "xnc_member_template_v2"
+  "source": "xnc_member_template_v2",
+  "schemaVersion": 2,
+  "schemaName": "xnc_member_profile_v2",
+  "fieldPolicy": {
+    "immutable": [
+      "idm",
+      "joinCode",
+      "joincode"
+    ],
+    "optional": [
+      "bio",
+      "approvedBy.uid",
+      "approvedBy.email",
+      "photoURL",
+      "requestedAt",
+      "submittedAt",
+      "approvedAt",
+      "suspendedUntil"
+    ],
+    "preserveExisting": [
+      "xp",
+      "level",
+      "coin",
+      "contributionPoints",
+      "stats",
+      "metrics",
+      "traits",
+      "times",
+      "permissions",
+      "behavior"
+    ],
+    "notes": "Template V2 is a schema/default reference. fieldPolicy is metadata and is not written as member profile data."
+  }
 }

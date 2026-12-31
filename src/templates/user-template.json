@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 2,
+  "schemaName": "xnc_user_profile_v2",
+  "uid": "",
+  "email": "",
+  "displayName": "",
+  "photoURL": "",
+  "provider": "google",
+  "role": "guest",
+  "status": "none",
+  "accountStatus": "active",
+  "behavior": {
+    "initialized": true,
+    "version": "2.0",
+    "traits": {
+      "competitiveness": 0,
+      "creativity": 0,
+      "perfectionism": 0,
+      "playfulness": 0,
+      "selfImprovement": 0,
+      "sociability": 0
+    },
+    "metrics": {
+      "fi": 0,
+      "pi": 0,
+      "piStar": 0
+    },
+    "eventCount": 0
+  },
+  "createdAt": null,
+  "updatedAt": null,
+  "fieldPolicy": {
+    "optional": [
+      "photoURL"
+    ],
+    "preserveExisting": [
+      "role",
+      "status",
+      "accountStatus",
+      "behavior",
+      "createdAt"
+    ],
+    "notes": "Identity and behavior profile for Shared Core. Never overwrite an existing behavior value."
+  }
+}
