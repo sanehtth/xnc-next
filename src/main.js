@@ -80,7 +80,8 @@ const AREA_STORAGE_KEY = "xnc-next-active-area";
 
 function setActiveArea(area, { persist = true } = {}) {
   const allowedArea = area === "admin" && isAdmin ? "admin"
-    : area === "creation" && canAccessCreation ? "creation" : "experience";
+    : area === "creation" && canAccessCreation ? "creation"
+    : area === "community" ? "community" : "experience";
 
   document.querySelectorAll("[data-tab-panel]").forEach(panel => {
     panel.classList.toggle("hidden", panel.dataset.tabPanel !== allowedArea);
@@ -97,8 +98,8 @@ function setActiveArea(area, { persist = true } = {}) {
     button.setAttribute("aria-pressed", String(button.dataset.area === allowedArea));
   });
 
-  // Persist only the two public areas. Admin access is recalculated from Firebase.
-  if (persist && (allowedArea === "experience" || allowedArea === "creation")) {
+  // Persist public areas only. Admin access is recalculated from Firebase.
+  if (persist && ["experience", "community", "creation"].includes(allowedArea)) {
     try { localStorage.setItem(AREA_STORAGE_KEY, allowedArea); }
     catch (error) { console.warn("Could not save selected XNC area:", error); }
   }
@@ -112,6 +113,20 @@ function showAdminAccess(enabled) {
     setActiveArea("experience");
   }
 }
+
+function setupCommunity() {
+  const slot = $("community-membership-slot");
+  const joinCard = $("member-join-card");
+  if (slot && joinCard && joinCard.parentElement !== slot) {
+    slot.append(joinCard);
+    const action = document.querySelector('[data-community-action="join"]');
+    action?.addEventListener("click", event => {
+      event.preventDefault();
+      joinCard.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  }
+}
+
 function renderMemberJoinState(state, details = {}) {
   memberRequestState = state;
   const title = $("member-join-title");
@@ -511,6 +526,8 @@ onAuthStateChanged(auth, async user => {
     showSignedOut();
   }
 });
+
+setupCommunity();
 
 document.querySelectorAll("[data-area]").forEach(button => {
   button.addEventListener("click", () => {

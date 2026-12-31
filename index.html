@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#10251d" />
-  <meta name="description" content="Xóm Ngàn Chuyện — Experience & Creation" />
+  <meta name="description" content="Xóm Ngàn Chuyện — Experience, Community & Creation" />
   <title>XNC Next</title>
   <link rel="stylesheet" href="./src/styles/app.css" />
 </head>
@@ -16,6 +16,7 @@
       </a>
       <nav class="main-nav" aria-label="Khu vực chính">
         <button class="nav-item active" data-area="experience">Experience</button>
+        <button class="nav-item" data-area="community">Community</button>
         <button class="nav-item hidden" id="creation-nav" data-area="creation">Creation</button>
         <button class="nav-item hidden" id="admin-nav" data-area="admin">Admin</button>
       </nav>
@@ -34,8 +35,8 @@
       <section class="hero" id="home">
         <div class="hero-copy">
           <span class="eyebrow">XÓM NGÀN CHUYỆN · NEXT GENERATION</span>
-          <h1>Một hệ sinh thái.<br><em>Hai không gian sáng tạo.</em></h1>
-          <p>XNC Next là nền tảng mới cho cộng đồng và hoạt động sáng tạo của Xóm Ngàn Chuyện. Phiên bản này đang ở giai đoạn Foundation.</p>
+          <h1>Một hệ sinh thái.<br><em>Bốn không gian kết nối.</em></h1>
+          <p>XNC Next kết nối Experience, Community, Creation và Admin trong một hệ sinh thái chung của Xóm Ngàn Chuyện. Phiên bản này đang được phát triển theo từng giai đoạn Foundation.</p>
           <div class="hero-actions">
             <button class="button button-primary" data-area="experience">Khám phá Experience</button>
             <button class="button button-outline hidden" id="open-creation-button" data-area="creation">Mở Creation</button>
@@ -71,8 +72,25 @@
         </div>
       </section>
 
+      <section class="area-section community-section hidden" id="community-area" data-tab-panel="community" aria-labelledby="community-title">
+        <div class="section-heading"><div><span class="section-kicker">02 / OPEN COMMUNITY</span><h2 id="community-title">XNC Community</h2><p>Không gian công khai để khám phá, chia sẻ thành quả và kết nối với Xóm Ngàn Chuyện.</p></div><span class="area-index">02</span></div>
+        <div id="community-membership-slot"></div>
+        <div class="community-feature-grid">
+          <article class="community-feature community-feature-wide"><div><span class="community-kicker">FEATURED · XNC CINEMA</span><h3>Những câu chuyện đang được tạo nên</h3><p>Không gian giới thiệu phim hoạt hình, motion comic, series và video nổi bật của Xóm Ngàn Chuyện.</p><span class="community-status">Khu trưng bày · Đang chuẩn bị nội dung</span></div><span class="community-art" aria-hidden="true">▶</span></article>
+          <article class="community-feature"><span class="community-symbol">✧</span><h3>Showcase</h3><p>Triển lãm nhân vật, hình ảnh, câu chuyện và dự án sáng tạo đã được duyệt.</p><span class="community-status">Đang xây dựng</span></article>
+          <article class="community-feature"><span class="community-symbol">🏆</span><h3>Hall of Fame</h3><p>Vinh danh thành viên, tác giả, cột mốc và những đóng góp nổi bật.</p><span class="community-status">Đang xây dựng</span></article>
+          <article class="community-feature"><span class="community-symbol">↗</span><h3>Leaderboard</h3><p>Bảng xếp hạng theo mùa và tiêu chí công khai; dữ liệu sẽ lấy từ Shared Core.</p><span class="community-status">Chưa kết nối dữ liệu xếp hạng</span></article>
+          <article class="community-feature"><span class="community-symbol">◷</span><h3>Events & News</h3><p>Lịch sự kiện, thông báo, cuộc thi và tin tức chính thức của cộng đồng.</p><span class="community-status">Đang xây dựng</span></article>
+        </div>
+        <div class="community-path-grid">
+          <article class="community-path"><span class="section-kicker">GUEST → MEMBER</span><h3>Tham gia Xóm Ngàn Chuyện</h3><p>Tìm hiểu quyền lợi, điều kiện và gửi đăng ký thành viên bằng tài khoản hiện có.</p><a href="#community-title" class="community-inline-link" data-community-action="join">Đến khu đăng ký thành viên →</a></article>
+          <article class="community-path"><span class="section-kicker">MEMBER → CONTRIBUTOR</span><h3>Đề xuất nâng hạng</h3><p>Tìm hiểu vai trò Contributor, quyền truy cập Creation và quy trình xét duyệt. Yêu cầu nâng hạng sẽ được mở khi backend xét duyệt Contributor được tích hợp.</p><span class="community-status">Quy trình đề xuất · Chưa mở gửi yêu cầu</span></article>
+        </div>
+        <section class="community-guidelines"><div><span class="section-kicker">COMMUNITY GUIDELINES</span><h3>Cùng giữ XNC là nơi sáng tạo tích cực</h3></div><ul><li>Tôn trọng thành viên và các ý tưởng khác biệt.</li><li>Chỉ chia sẻ nội dung có quyền sử dụng và ghi nhận tác giả.</li><li>Không đăng nội dung gây hại, quấy rối hoặc giả mạo.</li><li>Nội dung trưng bày công khai cần qua kiểm duyệt.</li></ul><span class="community-status">Nội quy nền tảng · Bản khởi tạo, chờ Admin hoàn thiện</span></section>
+      </section>
+
       <section class="area-section creation-section hidden" id="creation-area" data-tab-panel="creation">
-        <div class="section-heading"><div><span class="section-kicker">02 / PRODUCTION</span><h2>XNC Creation</h2><p>Không gian sáng tạo dành cho Contributor trở lên đã được Admin phê duyệt.</p></div><span class="area-index">02</span></div>
+        <div class="section-heading"><div><span class="section-kicker">03 / PRODUCTION</span><h2>XNC Creation</h2><p>Không gian sáng tạo dành cho Contributor trở lên đã được Admin phê duyệt.</p></div><span class="area-index">02</span></div>
         <div class="module-grid">
           <article class="module-card creation-card"><span class="module-icon">✧</span><h3>Character & Story Lab</h3><p>Nhân vật, kịch bản và Story DNA.</p><span class="module-state">Planned</span></article>
           <article class="module-card creation-card"><span class="module-icon">▧</span><h3>Asset Manager</h3><p>Thư viện hình ảnh, âm thanh và dữ liệu.</p><span class="module-state">Planned</span></article>
@@ -82,7 +100,7 @@
       </section>
 
       <section class="admin-panel hidden" id="admin-area" data-tab-panel="admin" aria-labelledby="admin-title">
-        <div class="section-heading"><div><span class="section-kicker">03 / GOVERNANCE</span><h2 id="admin-title">XNC Admin · Quản lý tài khoản</h2><p>Quản lý tập trung hồ sơ, vai trò và trạng thái tài khoản trên cùng một hệ thống.</p></div><span class="area-index">03</span></div>
+        <div class="section-heading"><div><span class="section-kicker">04 / GOVERNANCE</span><h2 id="admin-title">XNC Admin · Quản lý tài khoản</h2><p>Quản lý tập trung hồ sơ, vai trò và trạng thái tài khoản trên cùng một hệ thống.</p></div><span class="area-index">03</span></div>
         <nav class="admin-tabs" aria-label="Điều hướng Admin Center" role="tablist">
           <button class="admin-tab active" type="button" role="tab" aria-selected="true" data-admin-tab="overview">Tổng quan</button>
           <button class="admin-tab" type="button" role="tab" aria-selected="false" data-admin-tab="members">Thành viên</button>
@@ -142,7 +160,7 @@
 
     </main>
 
-    <footer><span>© Xóm Ngàn Chuyện · XNC Next v0.1</span><span>Foundation + Account Admin · Firebase</span></footer>
+    <footer><span>© Xóm Ngàn Chuyện · XNC Next v0.1</span><span>Experience · Community · Creation · Admin</span></footer>
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script type="module" src="./src/main.js"></script>
