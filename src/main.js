@@ -1,6 +1,6 @@
 import {
   auth, googleProvider, onAuthStateChanged, signInWithPopup, signOut,
-  functions, httpsCallable, db, doc, getDoc,
+  functions, httpsCallable, db, doc, getDoc, collection, getDocs, query, where,
 } from "./firebase/client.js";
 import { readExistingProfile, resolveRole } from "./core/profile.js";
 
@@ -50,6 +50,8 @@ let accountCache = [];
 let profileAuditResults = [];
 let isAdmin = false;
 let currentUser = null;
+let currentProfileData = null;
+let currentProfileSource = null;
 let memberRequestState = "signed_out";
 let canAccessCreation = false;
 const ROLE_LEVEL = { guest: 0, member: 1, contributor: 2, creator: 3, ceo: 4, admin: 5, founder: 6 };
@@ -139,6 +141,68 @@ function setupCommunityReader() {
 }
 
 
+
+function firstExistingValue(data, keys, fallback = "") {
+  for (const key of keys) { const value = data?.[key]; if (value !== undefined && value !== null && value !== "") return value; }
+  return fallback;
+}
+function formatMemberValue(value, fallback = "Chưa có dữ liệu") {
+  if (value === undefined || value === null || value === "") return fallback;
+  return typeof value === "number" ? value.toLocaleString("vi-VN") : String(value);
+}
+function memberCardStatus(card, message, tone = "") {
+  const status = card?.querySelector(".module-state");
+  if (status) { status.textContent = message; status.dataset.tone = tone; }
+}
+function ensureMemberCardDetails(card, id) {
+  if (!card) return null;
+  let detail = card.querySelector(`#${id}`);
+  if (!detail) { detail = document.createElement("div"); detail.className = "member-card-details"; detail.id = id; const state = card.querySelector(".module-state"); (state || card).before(detail); }
+  return detail;
+}
+function renderMemberProfileCard(user, profile, source) {
+  const card = document.querySelector(".member-space-profile"); if (!card) return;
+  const role = resolveRole(profile || {});
+  const idm = firstExistingValue(profile, ["idm", "joinCode", "joincode"], "Chưa được cấp");
+  const name = firstExistingValue(profile, ["displayName", "name", "nickname"], user?.displayName || "Chưa thiết lập");
+  const detail = ensureMemberCardDetails(card, "member-profile-live-details");
+  if (detail) detail.innerHTML = `<div><span>Họ tên</span><strong>${escapeHTML(name)}</strong></div><div><span>Email</span><strong>${escapeHTML(user?.email || "—")}</strong></div><div><span>IDM</span><strong>${escapeHTML(idm)}</strong></div><div><span>Vai trò</span><strong>${escapeHTML(role.role)}</strong></div><div><span>Trạng thái</span><strong>${escapeHTML(role.status)}</strong></div><div><span>Nguồn hồ sơ</span><strong>${escapeHTML(source || "—")}</strong></div>`;
+  memberCardStatus(card, profile ? "Đã đọc hồ sơ Firebase" : "Chưa có hồ sơ thành viên", profile ? "success" : "warning");
+}
+function renderMemberProgressCard(profile) {
+  const card = [...document.querySelectorAll(".member-space-card")].find(item => item.querySelector("h3")?.textContent.trim() === "My Progress"); if (!card) return;
+  const detail = ensureMemberCardDetails(card, "member-progress-live-details");
+  const values = [["XP", profile?.xp], ["Level", profile?.level], ["Coin", profile?.coin], ["CP", profile?.contributionPoints]];
+  if (detail) detail.innerHTML = values.map(([label, value]) => `<div><span>${label}</span><strong>${escapeHTML(formatMemberValue(value))}</strong></div>`).join("");
+  const available = values.filter(([, value]) => value !== undefined && value !== null && value !== "").length;
+  memberCardStatus(card, available ? `Đã đọc ${available}/4 chỉ số từ hồ sơ` : "Chưa có số liệu tiến độ trong hồ sơ", available ? "success" : "warning");
+}
+async function loadMemberMissionsCard(user) {
+  const card = [...document.querySelectorAll(".member-space-card")].find(item => item.querySelector("h3")?.textContent.trim() === "Missions"); if (!card) return;
+  if (!user) { memberCardStatus(card, "Đăng nhập để xem nhiệm vụ cá nhân", "warning"); return; }
+  const detail = ensureMemberCardDetails(card, "member-missions-live-details");
+  memberCardStatus(card, "Đang tải nhiệm vụ…");
+  try {
+    const [missionsSnap, submissionsSnap] = await Promise.all([
+      getDocs(collection(db, "missions")),
+      getDocs(query(collection(db, "missionSubmissions"), where("uid", "==", user.uid)))
+    ]);
+    const openMissions = missionsSnap.docs.filter(item => ["approved", "open"].includes(String(item.data().status || "").toLowerCase()));
+    const submissions = submissionsSnap.docs.map(item => item.data());
+    const pending = submissions.filter(item => ["pending", "submitted", "under_review", "ai_pending"].includes(String(item.status || "").toLowerCase())).length;
+    const approved = submissions.filter(item => ["approved", "accepted", "completed"].includes(String(item.status || "").toLowerCase())).length;
+    if (detail) detail.innerHTML = `<div><span>Nhiệm vụ đang mở</span><strong>${openMissions.length.toLocaleString("vi-VN")}</strong></div><div><span>Bài nộp của bạn</span><strong>${submissions.length.toLocaleString("vi-VN")}</strong></div><div><span>Đang chờ duyệt</span><strong>${pending.toLocaleString("vi-VN")}</strong></div><div><span>Đã được duyệt</span><strong>${approved.toLocaleString("vi-VN")}</strong></div>`;
+    memberCardStatus(card, "Đã kết nối Firestore · missions và missionSubmissions", "success");
+  } catch (error) {
+    console.error("Member missions read failed:", error);
+    if (detail) detail.textContent = "Không thể tải dữ liệu nhiệm vụ. Kiểm tra quyền đọc Firestore.";
+    memberCardStatus(card, `Lỗi tải nhiệm vụ: ${error.code || "permission/connection"}`, "warning");
+  }
+}
+function renderMemberCoreCards(user, profile, source) {
+  renderMemberProfileCard(user, profile, source); renderMemberProgressCard(profile); void loadMemberMissionsCard(user);
+}
+
 // Member Space is a sub-view of Experience. Friends live in the personal area;
 // Chat is a shared interaction service reachable here and from Game & Community.
 function setupMemberSpace() {
@@ -149,6 +213,7 @@ function setupMemberSpace() {
     grid.classList.add("hidden");
     view.classList.remove("hidden");
     view.scrollIntoView({ behavior: "smooth", block: "start" });
+    renderMemberCoreCards(currentUser, currentProfileData, currentProfileSource);
   });
   $("close-member-space")?.addEventListener("click", () => {
     view.classList.add("hidden");
@@ -251,6 +316,10 @@ async function loadMemberJoinRequests() {
 
 function showSignedOut() {
   currentUser = null;
+  currentProfileData = null;
+  currentProfileSource = null;
+  renderMemberProfileCard(null, null, null);
+  renderMemberProgressCard(null);
   renderMemberJoinState("signed_out");
   showAdminAccess(false);
   setCreationAccess(false);
@@ -281,6 +350,9 @@ async function showSignedIn(user) {
   $("profile-name").textContent = user.displayName || "Chưa thiết lập";
   try {
     const result = await readExistingProfile(user.uid);
+    currentProfileData = result.data || null;
+    currentProfileSource = result.collectionName || null;
+    renderMemberCoreCards(user, currentProfileData, currentProfileSource);
     if (result.data) {
       const resolved = resolveRole(result.data);
       setCreationAccess((ROLE_LEVEL[resolved.role] ?? 0) >= ROLE_LEVEL.contributor && resolved.status === "approved");

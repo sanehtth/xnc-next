@@ -67,3 +67,36 @@
 .module-card-action{width:100%;text-align:left;color:inherit;cursor:pointer;font:inherit}.module-card-action:focus-visible,.member-space-view button:focus-visible{outline:2px solid #b9dfb4;outline-offset:3px}.member-space-view{margin:24px 0 10px;padding:25px;border:1px solid var(--line);border-radius:18px;background:rgba(16,32,22,.62)}.member-space-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;margin-bottom:22px}.member-space-heading h2{font:700 30px Manrope;margin:8px 0 6px}.member-space-heading p,.member-space-card p,.member-space-note{font-size:12px;line-height:1.7;color:var(--muted)}.member-space-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px}.member-space-card{min-width:0;min-height:170px;padding:19px;border:1px solid var(--line);border-radius:14px;background:linear-gradient(145deg,rgba(32,58,40,.72),rgba(17,31,23,.75))}.member-space-card h3{font:650 15px Manrope;margin:14px 0 6px}.member-space-card p{min-height:42px;margin:0}.member-space-card .module-state{margin-top:12px}.member-space-note{margin:18px 0 0;padding-top:14px;border-top:1px solid var(--line)}
 @media(max-width:900px){.member-space-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.member-space-view{padding:20px}}
 @media(max-width:560px){.member-space-heading{flex-direction:column}.member-space-grid{grid-template-columns:1fr}.member-space-card{min-height:145px}.member-space-card p{min-height:0}}
+
+
+/* Live Member Space data cards */
+.member-card-details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 14px 0 10px;
+}
+.member-card-details > div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 10px;
+  border: 1px solid var(--line, rgba(190, 225, 190, .14));
+  border-radius: 10px;
+  background: rgba(5, 22, 15, .28);
+}
+.member-card-details span {
+  color: var(--muted, #a5b8a8);
+  font-size: .72rem;
+}
+.member-card-details strong {
+  color: var(--text, #edf6ed);
+  font-size: .86rem;
+  overflow-wrap: anywhere;
+}
+.module-state[data-tone="success"] { color: #b8e9ad; }
+.module-state[data-tone="warning"] { color: #f1d39b; }
+@media (max-width: 640px) {
+  .member-card-details { grid-template-columns: 1fr; }
+}

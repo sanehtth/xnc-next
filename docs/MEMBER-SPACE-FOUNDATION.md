@@ -14,7 +14,11 @@ Member Space is a sub-view inside XNC Experience, not a fifth top-level navigati
 - Settings & Privacy: account preferences, blocking and reporting.
 
 ## Implementation status
-This update adds the Member Space navigation shell only. It does not create friend, chat, wallet or reward backends and does not write Firebase data. Each module is labeled according to its integration state.
+- My Profile reads the signed-in user's existing profile document through the existing read-only profile lookup. It displays name, email, IDM, role, status and profile source.
+- My Progress reads only the authoritative top-level `xp`, `level`, `coin`, and `contributionPoints` fields from the loaded profile. It does not add legacy `stats` values or write balances.
+- Missions reads public `missions` records and the signed-in user's own `missionSubmissions` records using a UID-constrained query. It displays open mission and submission status counts.
+- These are read-only integrations. No Firebase data is created, migrated, or updated by the Member Space cards.
+- Friends, chat, wallet, inventory and settings remain navigation foundations; their service backends are not created by this update.
 
 ## Safety and integrity requirements
 - Reuse the existing Firebase UID and profile.
