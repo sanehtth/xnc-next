@@ -508,45 +508,60 @@ async function loadMemberMissionsCard(user) {
   const detail = ensureMemberCardDetails(card, "member-missions-live-details");
   memberCardStatus(card, "Đang tải nhiệm vụ…");
   try {
-    const [missionsSnap, submissionsSnap] = await Promise.all([
+    const [missionsSnap, submissionsSnap, participantSnap] = await Promise.all([
       getDocs(collection(db, "missions")),
-      getDocs(query(collection(db, "missionSubmissions"), where("uid", "==", user.uid)))
+      getDocs(query(collection(db, "missionSubmissions"), where("uid", "==", user.uid))),
+      getDocs(query(collection(db, "missionParticipants"), where("uid", "==", user.uid)))
     ]);
-    const allMissions = missionsSnap.docs.map(item => ({ id: item.id, ...item.data() }));
-    const openMissions = allMissions.filter(item => ["approved", "open"].includes(String(item.status || "").toLowerCase()));
-    const submissions = submissionsSnap.docs.map(item => ({ id: item.id, ...item.data() }));
-    const pending = submissions.filter(item => ["pending", "submitted", "under_review", "ai_pending"].includes(String(item.status || "").toLowerCase())).length;
-    const approved = submissions.filter(item => ["approved", "accepted", "completed"].includes(String(item.status || "").toLowerCase())).length;
-    if (detail) detail.innerHTML = `<div><span>Nhiệm vụ đang mở</span><strong>${openMissions.length.toLocaleString("vi-VN")}</strong></div><div><span>Bài nộp của bạn</span><strong>${submissions.length.toLocaleString("vi-VN")}</strong></div><div><span>Đang chờ duyệt</span><strong>${pending.toLocaleString("vi-VN")}</strong></div><div><span>Đã được duyệt</span><strong>${approved.toLocaleString("vi-VN")}</strong></div>`;
-    memberCardStatus(card, "Đã kết nối nhiệm vụ và lịch sử bài nộp", "success");
+    const allMissions = missionsSnap.docs.map(item => ({ id:item.id, ...item.data() }));
+    const openMissions = allMissions.filter(item => ["approved","open"].includes(String(item.status||"").toLowerCase()));
+    const submissions = submissionsSnap.docs.map(item => ({id:item.id,...item.data()}));
+    const participations = participantSnap.docs.map(item => ({id:item.id,...item.data()}));
+    const joinedIds = new Set(participations.filter(p => !["withdrawn","rejected","cancelled"].includes(p.status)).map(p=>p.missionId));
+    const pending = submissions.filter(item => ["pending","submitted","under_review","ai_pending"].includes(String(item.status||"").toLowerCase())).length;
+    const approved = submissions.filter(item => ["approved","accepted","completed"].includes(String(item.status||"").toLowerCase())).length;
+    if (detail) detail.innerHTML = `<div><span>Nhiệm vụ đang mở</span><strong>${openMissions.length.toLocaleString("vi-VN")}</strong></div><div><span>Nhiệm vụ cá nhân</span><strong>${participations.length.toLocaleString("vi-VN")}</strong></div><div><span>Chờ duyệt</span><strong>${pending.toLocaleString("vi-VN")}</strong></div><div><span>Đã duyệt</span><strong>${approved.toLocaleString("vi-VN")}</strong></div>`;
+    memberCardStatus(card, "Đã kết nối nhiệm vụ và danh sách cá nhân", "success");
     const hub = $("member-mission-hub");
-    if (hub) {
-      hub.dataset.loadedFor = user.uid;
-      $("mission-hub-summary").innerHTML = `<span><strong>${openMissions.length}</strong> đang mở</span><span><strong>${pending}</strong> chờ duyệt</span><span><strong>${approved}</strong> đã duyệt</span>`;
-      const list = $("member-mission-list");
-      list.innerHTML = openMissions.length ? openMissions.map(m => {
-        const title = m.title || m.name || m.missionTitle || "Nhiệm vụ XNC";
-        const description = m.description || m.instructions || m.content || "Xem yêu cầu nhiệm vụ và hoàn thành theo hướng dẫn.";
-        const reward = m.rewards || m.reward || {};
-        const rewardText = [["XP",reward.xp], ["Coin",reward.coin], ["CP",reward.cp ?? reward.contributionPoints]].filter(([,v]) => Number(v)>0).map(([k,v]) => `${k} +${Number(v).toLocaleString("vi-VN")}`).join(" · ") || "Phần thưởng sẽ được Admin xác nhận";
-        const deadline = m.deadline?.toDate ? m.deadline.toDate().toLocaleDateString("vi-VN") : (m.deadline || m.endAt || null);
-        return `<article class="mission-card" data-mission-card="${escapeHTML(m.id)}"><div class="mission-card-top"><span class="mission-category">${escapeHTML(m.category || m.type || "Nhiệm vụ")}</span><span class="mission-open-tag">Đang mở</span></div><h3>${escapeHTML(title)}</h3><p>${escapeHTML(description)}</p><div class="mission-reward">✦ ${escapeHTML(rewardText)}</div>${deadline ? `<small class="mission-deadline">Hạn: ${escapeHTML(deadline?.toDate ? deadline.toDate().toLocaleDateString("vi-VN") : String(deadline))}</small>` : ""}<form class="mission-submit-form" data-mission-submit="${escapeHTML(m.id)}"><label>Liên kết minh chứng (HTTPS)<input name="evidenceUrl" type="url" required placeholder="https://…" maxlength="1200"></label><label>Ghi chú (không bắt buộc)<textarea name="note" rows="2" maxlength="1200" placeholder="Mô tả ngắn về kết quả của bạn"></textarea></label><button class="button button-primary" type="submit">Gửi minh chứng</button><p class="mission-form-status" aria-live="polite"></p></form></article>`;
-      }).join("") : `<div class="mission-empty"><strong>Chưa có nhiệm vụ đang mở</strong><p>Nhiệm vụ mới sẽ xuất hiện tại đây khi được Admin/Founder công bố.</p></div>`;
-      const history = $("member-mission-submissions");
-      history.innerHTML = submissions.length ? submissions.sort((a,b) => (b.createdAt?.seconds||0)-(a.createdAt?.seconds||0)).map(item => {
-        const status = String(item.status || "pending").toLowerCase();
-        const label = ({pending:"Đang chờ duyệt",submitted:"Đã gửi",under_review:"Đang xem xét",approved:"Đã duyệt",accepted:"Đã duyệt",completed:"Hoàn thành",rejected:"Chưa được duyệt"})[status] || status;
-        const rewards = item.rewardsGranted || {};
-        const rewardText = [["XP",rewards.xp],["Coin",rewards.coin],["CP",rewards.cp]].filter(([,v])=>Number(v)>0).map(([k,v])=>`${k} +${v}`).join(" · ");
-        return `<article class="mission-history-row"><div><strong>${escapeHTML(item.missionTitle || "Nhiệm vụ XNC")}</strong><small>${item.createdAt?.toDate ? item.createdAt.toDate().toLocaleString("vi-VN") : "Vừa gửi"}</small>${item.reviewNote ? `<p>${escapeHTML(item.reviewNote)}</p>` : ""}${rewardText ? `<small class="mission-reward">${escapeHTML(rewardText)}</small>` : ""}</div><span class="mission-status mission-status-${escapeHTML(status)}">${escapeHTML(label)}</span></article>`;
-      }).join("") : `<p>Bạn chưa gửi minh chứng cho nhiệm vụ nào.</p>`;
-    }
-  } catch (error) {
-    console.error("Member missions read failed:", error);
-    if (detail) detail.textContent = "Không thể tải dữ liệu nhiệm vụ. Kiểm tra quyền đọc Firestore.";
-    memberCardStatus(card, `Lỗi tải nhiệm vụ: ${error.code || "permission/connection"}`, "warning");
+    if (!hub) return;
+    hub.dataset.loadedFor = user.uid;
+    $("mission-hub-summary").innerHTML = `<span><strong>${openMissions.length}</strong> đang mở</span><span><strong>${participations.length}</strong> đã nhận</span><span><strong>${pending}</strong> chờ duyệt</span><span><strong>${approved}</strong> đã duyệt</span>`;
+    const list = $("member-mission-list");
+    list.innerHTML = openMissions.length ? openMissions.map(m => {
+      const title = m.title || m.name || m.missionTitle || "Nhiệm vụ XNC";
+      const description = m.description || m.instructions || m.content || "Xem yêu cầu nhiệm vụ và hoàn thành theo hướng dẫn.";
+      const rewards = Array.isArray(m.rewardsPerParticipant) ? m.rewardsPerParticipant : [];
+      const reward = m.rewards || m.reward || {};
+      const rewardText = rewards.length ? rewards.map(r=>`${Number(r.amount).toLocaleString("vi-VN")} ${String(r.type).toUpperCase()}`).join(" + ") : [["XP",reward.xp], ["Coin",reward.coin]].filter(([,v])=>Number(v)>0).map(([k,v])=>`${k} +${Number(v).toLocaleString("vi-VN")}`).join(" · ") || "Phần thưởng sẽ được xác nhận";
+      const max = m.participantPolicy?.unlimited ? null : Number(m.participantPolicy?.maxParticipants ?? 10);
+      const joined = Number(m.participantsJoined || 0);
+      const remaining = max === null ? "Không giới hạn" : `${Math.max(0,max-joined)} / ${max} suất còn lại`;
+      const alreadyJoined = joinedIds.has(m.id);
+      const creatorUid = m.createdBy?.uid || m.creatorUid || "";
+      const canJoin = !alreadyJoined && creatorUid !== user.uid && (max === null || joined < max);
+      return `<article class="mission-card" data-mission-card="${escapeHTML(m.id)}"><div class="mission-card-top"><span class="mission-category">${escapeHTML(m.missionCode || m.category || "Nhiệm vụ")}</span><span class="mission-open-tag">Đang mở</span></div><h3>${escapeHTML(title)}</h3><p>${escapeHTML(description)}</p><p><strong>Điều kiện:</strong> ${escapeHTML(m.participationConditions || "Không có điều kiện bổ sung")}</p><div class="mission-reward">✦ ${escapeHTML(rewardText)}</div><small class="mission-deadline">${escapeHTML(remaining)}</small>${alreadyJoined ? `<p class="mission-form-status">Bạn đã nhận nhiệm vụ này. Xem trong Nhiệm vụ cá nhân.</p>` : `<button class="button button-primary" type="button" data-join-mission="${escapeHTML(m.id)}" ${canJoin?"":"disabled"}>${canJoin?"Nhận nhiệm vụ":"Đã đủ người / Không thể nhận"}</button>`}</article>`;
+    }).join("") : `<div class="mission-empty"><strong>Chưa có nhiệm vụ đang mở</strong><p>Nhiệm vụ mới sẽ xuất hiện tại đây khi được công bố.</p></div>`;
+    const personal = $("my-mission-assignments");
+    if (personal) personal.innerHTML = participations.length ? participations.sort((a,b)=>(b.joinedAt?.seconds||0)-(a.joinedAt?.seconds||0)).map(item=>{
+      const status = item.status || "joined";
+      const due = item.dueAt?.toDate ? item.dueAt.toDate().toLocaleString("vi-VN") : "Chưa bắt đầu tính hạn";
+      const active = status === "in_progress";
+      const submission = submissions.find(x=>x.missionId===item.missionId);
+      return `<article class="mission-history-row"><div><strong>${escapeHTML(item.missionTitle || "Nhiệm vụ XNC")}</strong><small>Mã: ${escapeHTML(item.missionCode || item.missionId)}</small><span class="mission-status">${active?"Đang thực hiện":status==="submitted"?"Đã gửi minh chứng":"Đã nhận · Chưa bắt đầu"}</span><small>${active?`Hạn hoàn thành: ${escapeHTML(due)}`:"Thời hạn 5 ngày bắt đầu khi bạn nhấn Bắt đầu thực hiện."}</small>${active && !submission ? `<form class="mission-submit-form" data-mission-submit="${escapeHTML(item.missionId)}"><label>Liên kết minh chứng (HTTPS)<input name="evidenceUrl" type="url" required placeholder="https://…" maxlength="1200"></label><label>Ghi chú (không bắt buộc)<textarea name="note" rows="2" maxlength="1200"></textarea></label><button class="button button-primary" type="submit">Gửi minh chứng</button><p class="mission-form-status" aria-live="polite"></p></form>`:""}</div>${status==="joined"?`<button class="button button-primary" type="button" data-start-mission="${escapeHTML(item.missionId)}">Bắt đầu thực hiện</button>`:""}</article>`;
+    }).join("") : `<p>Bạn chưa nhận nhiệm vụ nào.</p>`;
+    const history = $("member-mission-submissions");
+    if (history) history.innerHTML = submissions.length ? submissions.sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0)).map(item=>{
+      const status=String(item.status||"pending").toLowerCase();
+      const label=({pending:"Đang chờ duyệt",submitted:"Đã gửi",under_review:"Đang xem xét",approved:"Đã duyệt",accepted:"Đã duyệt",completed:"Hoàn thành",rejected:"Chưa được duyệt"})[status]||status;
+      return `<article class="mission-history-row"><div><strong>${escapeHTML(item.missionTitle||"Nhiệm vụ XNC")}</strong><small>${item.createdAt?.toDate?item.createdAt.toDate().toLocaleString("vi-VN"):"Vừa gửi"}</small>${item.reviewNote?`<p>${escapeHTML(item.reviewNote)}</p>`:""}</div><span class="mission-status mission-status-${escapeHTML(status)}">${escapeHTML(label)}</span></article>`;
+    }).join("") : `<p>Bạn chưa gửi minh chứng cho nhiệm vụ nào.</p>`;
+  } catch(error) {
+    console.error("Member missions read failed:",error);
+    if(detail) detail.textContent="Không thể tải dữ liệu nhiệm vụ. Kiểm tra quyền đọc Firestore.";
+    memberCardStatus(card,`Lỗi tải nhiệm vụ: ${error.code||"permission/connection"}`,"warning");
   }
 }
+
 function renderMemberCoreCards(user, profile, source) {
   renderMemberProfileCard(user, profile, source); renderMemberProgressCard(profile); void loadMemberMissionsCard(user);
 }
@@ -595,6 +610,27 @@ function setupMemberSpace() {
       view.classList.add("hidden");
       grid.classList.remove("hidden");
       $("experience-area")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  });
+  missionHub?.addEventListener("click", async event => {
+    const joinButton = event.target.closest("[data-join-mission]");
+    const startButton = event.target.closest("[data-start-mission]");
+    const button = joinButton || startButton;
+    if (!button) return;
+    const missionId = joinButton?.dataset.joinMission || startButton?.dataset.startMission;
+    button.disabled = true;
+    try {
+      if (joinButton) {
+        await callable("joinMission")({ missionId });
+        toast("Đã nhận nhiệm vụ và giữ chỗ. Nhiệm vụ đã được thêm vào danh sách cá nhân; thời hạn chưa bắt đầu.");
+      } else {
+        await callable("startMission")({ missionId });
+        toast("Đã bắt đầu thực hiện. Thời hạn hoàn thành 5 ngày đã bắt đầu.");
+      }
+      await loadMemberMissionsCard(currentUser);
+    } catch(error) {
+      toast(error.message || "Không thể cập nhật nhiệm vụ.");
+      button.disabled = false;
     }
   });
   missionHub?.addEventListener("submit", async event => {

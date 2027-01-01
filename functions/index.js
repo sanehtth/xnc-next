@@ -1142,6 +1142,68 @@ async function requireMissionMember(auth) {
   }
   return p;
 }
+// Joining a mission reserves one participant slot but does not start the work timer.
+exports.joinMission = onCall({ region: REGION }, async request => {
+  const auth = requireAuth(request);
+  await requireMissionMember(auth);
+  const missionId = cleanString(request.data?.missionId, 120);
+  if (!missionId || missionId.includes('/')) throw new HttpsError('invalid-argument', 'Mã nhiệm vụ không hợp lệ.');
+  const missionRef = db.doc(`missions/${missionId}`);
+  const participantRef = db.doc(`missionParticipants/${missionId}_${auth.uid}`);
+  let result;
+  await db.runTransaction(async tx => {
+    const [missionSnap, participantSnap] = await Promise.all([tx.get(missionRef), tx.get(participantRef)]);
+    if (!missionSnap.exists) throw new HttpsError('not-found', 'Không tìm thấy nhiệm vụ.');
+    if (participantSnap.exists && !['withdrawn','rejected','cancelled'].includes(String(participantSnap.data().status || ''))) {
+      result = { alreadyJoined: true, status: participantSnap.data().status };
+      return;
+    }
+    const mission = missionSnap.data();
+    if (!['approved','open'].includes(String(mission.status || '').toLowerCase())) throw new HttpsError('failed-precondition', 'Nhiệm vụ hiện không mở để nhận người.');
+    const max = mission.participantPolicy?.unlimited ? null : Number(mission.participantPolicy?.maxParticipants ?? 10);
+    const joined = Number(mission.participantsJoined || 0);
+    if (max !== null && joined >= max) throw new HttpsError('resource-exhausted', 'Nhiệm vụ đã đủ số người nhận.');
+    const creatorUid = mission.createdBy?.uid || mission.creatorUid || '';
+    if (creatorUid === auth.uid) throw new HttpsError('permission-denied', 'Người tạo không thể tự nhận nhiệm vụ của mình.');
+    const profileData = await profile(auth.uid);
+    tx.set(participantRef, {
+      missionId, missionCode: mission.missionCode || missionId,
+      missionTitle: cleanString(mission.title || 'Nhiệm vụ XNC',180),
+      uid: auth.uid, email: auth.token.email || '',
+      displayName: cleanString(profileData.displayName || profileData.name || auth.token.name || '',120),
+      status: 'joined', joinedAt: FieldValue.serverTimestamp(),
+      startedAt: null, dueAt: null, updatedAt: FieldValue.serverTimestamp()
+    });
+    tx.update(missionRef, { participantsJoined: joined + 1, updatedAt: FieldValue.serverTimestamp() });
+    result = { alreadyJoined: false, status: 'joined', remainingSlots: max === null ? null : Math.max(0,max-joined-1) };
+  });
+  return { ok:true, ...result };
+});
+
+// Starting is a separate action: it starts the five-day completion window.
+exports.startMission = onCall({ region: REGION }, async request => {
+  const auth = requireAuth(request);
+  await requireMissionMember(auth);
+  const missionId = cleanString(request.data?.missionId,120);
+  if (!missionId || missionId.includes('/')) throw new HttpsError('invalid-argument','Mã nhiệm vụ không hợp lệ.');
+  const participantRef = db.doc(`missionParticipants/${missionId}_${auth.uid}`);
+  const missionRef = db.doc(`missions/${missionId}`);
+  let dueAt;
+  await db.runTransaction(async tx => {
+    const [participantSnap,missionSnap] = await Promise.all([tx.get(participantRef),tx.get(missionRef)]);
+    if (!participantSnap.exists || !missionSnap.exists) throw new HttpsError('not-found','Không tìm thấy lượt nhận nhiệm vụ.');
+    const participant = participantSnap.data();
+    if (participant.status !== 'joined') throw new HttpsError('failed-precondition','Nhiệm vụ chưa ở trạng thái có thể bắt đầu.');
+    const mission = missionSnap.data();
+    if (!['approved','open'].includes(String(mission.status||'').toLowerCase())) throw new HttpsError('failed-precondition','Nhiệm vụ đã đóng hoặc bị hủy.');
+    const now = Date.now();
+    const durationDays = Number(mission.durationPolicy?.durationDays || mission.durationDays || 5);
+    dueAt = new Date(now + durationDays*24*60*60*1000);
+    tx.update(participantRef,{status:'in_progress',startedAt:FieldValue.serverTimestamp(),dueAt,updatedAt:FieldValue.serverTimestamp()});
+  });
+  return {ok:true,status:'in_progress',dueAt:dueAt.toISOString()};
+});
+
 exports.submitMissionCompletion = onCall({ region: REGION }, async request => {
   const auth = requireAuth(request);
   await requireMissionMember(auth);
@@ -1158,12 +1220,19 @@ exports.submitMissionCompletion = onCall({ region: REGION }, async request => {
   if (!["approved", "open"].includes(String(mission.status || "").toLowerCase())) {
     throw new HttpsError("failed-precondition", "Nhiệm vụ hiện không mở để nhận bài nộp.");
   }
+  const participantRef = db.doc(`missionParticipants/${missionId}_${auth.uid}`);
+  const participantSnap = await participantRef.get();
+  if (!participantSnap.exists || participantSnap.data().status !== "in_progress") throw new HttpsError("failed-precondition", "Bạn cần nhận và bắt đầu nhiệm vụ trước khi gửi minh chứng.");
+  const participant = participantSnap.data();
+  if (participant.dueAt?.toDate && participant.dueAt.toDate().getTime() < Date.now()) throw new HttpsError("deadline-exceeded", "Đã hết thời hạn thực hiện nhiệm vụ.");
   const missionTitle = cleanString(mission.title || mission.name || mission.missionTitle, 180) || "Nhiệm vụ XNC";
-  const ref = await db.collection("missionSubmissions").add({
-    missionId, missionTitle, evidenceUrl, note,
-    uid: auth.uid, email: auth.token.email || "",
-    status: "pending", createdAt: FieldValue.serverTimestamp(),
-    updatedAt: FieldValue.serverTimestamp()
+  const submissionId = `${missionId}_${auth.uid}`;
+  const ref = db.doc(`missionSubmissions/${submissionId}`);
+  await db.runTransaction(async tx => {
+    const existing = await tx.get(ref);
+    if (existing.exists) throw new HttpsError("already-exists", "Bạn đã gửi minh chứng cho nhiệm vụ này.");
+    tx.set(ref, { missionId, missionTitle, evidenceUrl, note, uid: auth.uid, email: auth.token.email || "", status: "pending", createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+    tx.update(participantRef,{status:"submitted",submittedAt:FieldValue.serverTimestamp(),updatedAt:FieldValue.serverTimestamp()});
   });
   return { ok: true, submissionId: ref.id, status: "pending" };
 });

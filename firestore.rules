@@ -152,6 +152,12 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Personal mission reservations are created/changed only by callable Functions.
+    match /missionParticipants/{participantId} {
+      allow get, list: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create, update, delete: if false;
+    }
+
     // Submission creation and review are callable-function operations.
     // Members may read only their own submissions; Admin/Founder may review the queue.
     match /missionSubmissions/{submissionId} {
