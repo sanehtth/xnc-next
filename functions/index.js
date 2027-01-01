@@ -1146,13 +1146,19 @@ exports.submitMissionCompletion = onCall({ region: REGION }, async request => {
   const auth = requireAuth(request);
   await requireMissionMember(auth);
   const missionId = cleanString(request.data?.missionId, 120);
-  const missionTitle = cleanString(request.data?.missionTitle, 180);
   const evidenceUrl = cleanString(request.data?.evidenceUrl, 1200);
   const note = cleanString(request.data?.note, 1200);
-  if (!missionId || !missionTitle || !evidenceUrl ||
+  if (!missionId || missionId.includes("/") || !evidenceUrl ||
       !/^https:\/\/\S+$/i.test(evidenceUrl)) {
-    throw new HttpsError("invalid-argument", "Cần mã nhiệm vụ, tên nhiệm vụ và liên kết minh chứng HTTPS.");
+    throw new HttpsError("invalid-argument", "Cần mã nhiệm vụ hợp lệ và liên kết minh chứng HTTPS.");
   }
+  const missionSnap = await db.doc(`missions/${missionId}`).get();
+  if (!missionSnap.exists) throw new HttpsError("not-found", "Không tìm thấy nhiệm vụ.");
+  const mission = missionSnap.data();
+  if (!["approved", "open"].includes(String(mission.status || "").toLowerCase())) {
+    throw new HttpsError("failed-precondition", "Nhiệm vụ hiện không mở để nhận bài nộp.");
+  }
+  const missionTitle = cleanString(mission.title || mission.name || mission.missionTitle, 180) || "Nhiệm vụ XNC";
   const ref = await db.collection("missionSubmissions").add({
     missionId, missionTitle, evidenceUrl, note,
     uid: auth.uid, email: auth.token.email || "",

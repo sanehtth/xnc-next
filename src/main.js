@@ -460,8 +460,9 @@ function renderMemberProgressCard(profile) {
   memberCardStatus(card, available ? `Đã đọc ${available}/4 chỉ số từ hồ sơ` : "Chưa có số liệu tiến độ trong hồ sơ", available ? "success" : "warning");
 }
 async function loadMemberMissionsCard(user) {
-  const card = [...document.querySelectorAll(".member-space-card")].find(item => item.querySelector("h3")?.textContent.trim() === "Missions"); if (!card) return;
-  if (!user) { memberCardStatus(card, "Đăng nhập để xem nhiệm vụ cá nhân", "warning"); return; }
+  const card = [...document.querySelectorAll(".member-space-card")].find(item => item.querySelector("h3")?.textContent.trim() === "Missions");
+  if (!card) return;
+  if (!user) { memberCardStatus(card, "Đăng nhập bằng tài khoản Member để xem nhiệm vụ", "warning"); return; }
   const detail = ensureMemberCardDetails(card, "member-missions-live-details");
   memberCardStatus(card, "Đang tải nhiệm vụ…");
   try {
@@ -469,12 +470,35 @@ async function loadMemberMissionsCard(user) {
       getDocs(collection(db, "missions")),
       getDocs(query(collection(db, "missionSubmissions"), where("uid", "==", user.uid)))
     ]);
-    const openMissions = missionsSnap.docs.filter(item => ["approved", "open"].includes(String(item.data().status || "").toLowerCase()));
-    const submissions = submissionsSnap.docs.map(item => item.data());
+    const allMissions = missionsSnap.docs.map(item => ({ id: item.id, ...item.data() }));
+    const openMissions = allMissions.filter(item => ["approved", "open"].includes(String(item.status || "").toLowerCase()));
+    const submissions = submissionsSnap.docs.map(item => ({ id: item.id, ...item.data() }));
     const pending = submissions.filter(item => ["pending", "submitted", "under_review", "ai_pending"].includes(String(item.status || "").toLowerCase())).length;
     const approved = submissions.filter(item => ["approved", "accepted", "completed"].includes(String(item.status || "").toLowerCase())).length;
     if (detail) detail.innerHTML = `<div><span>Nhiệm vụ đang mở</span><strong>${openMissions.length.toLocaleString("vi-VN")}</strong></div><div><span>Bài nộp của bạn</span><strong>${submissions.length.toLocaleString("vi-VN")}</strong></div><div><span>Đang chờ duyệt</span><strong>${pending.toLocaleString("vi-VN")}</strong></div><div><span>Đã được duyệt</span><strong>${approved.toLocaleString("vi-VN")}</strong></div>`;
-    memberCardStatus(card, "Đã kết nối Firestore · missions và missionSubmissions", "success");
+    memberCardStatus(card, "Đã kết nối nhiệm vụ và lịch sử bài nộp", "success");
+    const hub = $("member-mission-hub");
+    if (hub) {
+      hub.dataset.loadedFor = user.uid;
+      $("mission-hub-summary").innerHTML = `<span><strong>${openMissions.length}</strong> đang mở</span><span><strong>${pending}</strong> chờ duyệt</span><span><strong>${approved}</strong> đã duyệt</span>`;
+      const list = $("member-mission-list");
+      list.innerHTML = openMissions.length ? openMissions.map(m => {
+        const title = m.title || m.name || m.missionTitle || "Nhiệm vụ XNC";
+        const description = m.description || m.instructions || m.content || "Xem yêu cầu nhiệm vụ và hoàn thành theo hướng dẫn.";
+        const reward = m.rewards || m.reward || {};
+        const rewardText = [["XP",reward.xp], ["Coin",reward.coin], ["CP",reward.cp ?? reward.contributionPoints]].filter(([,v]) => Number(v)>0).map(([k,v]) => `${k} +${Number(v).toLocaleString("vi-VN")}`).join(" · ") || "Phần thưởng sẽ được Admin xác nhận";
+        const deadline = m.deadline?.toDate ? m.deadline.toDate().toLocaleDateString("vi-VN") : (m.deadline || m.endAt || null);
+        return `<article class="mission-card" data-mission-card="${escapeHTML(m.id)}"><div class="mission-card-top"><span class="mission-category">${escapeHTML(m.category || m.type || "Nhiệm vụ")}</span><span class="mission-open-tag">Đang mở</span></div><h3>${escapeHTML(title)}</h3><p>${escapeHTML(description)}</p><div class="mission-reward">✦ ${escapeHTML(rewardText)}</div>${deadline ? `<small class="mission-deadline">Hạn: ${escapeHTML(deadline?.toDate ? deadline.toDate().toLocaleDateString("vi-VN") : String(deadline))}</small>` : ""}<form class="mission-submit-form" data-mission-submit="${escapeHTML(m.id)}"><label>Liên kết minh chứng (HTTPS)<input name="evidenceUrl" type="url" required placeholder="https://…" maxlength="1200"></label><label>Ghi chú (không bắt buộc)<textarea name="note" rows="2" maxlength="1200" placeholder="Mô tả ngắn về kết quả của bạn"></textarea></label><button class="button button-primary" type="submit">Gửi minh chứng</button><p class="mission-form-status" aria-live="polite"></p></form></article>`;
+      }).join("") : `<div class="mission-empty"><strong>Chưa có nhiệm vụ đang mở</strong><p>Nhiệm vụ mới sẽ xuất hiện tại đây khi được Admin/Founder công bố.</p></div>`;
+      const history = $("member-mission-submissions");
+      history.innerHTML = submissions.length ? submissions.sort((a,b) => (b.createdAt?.seconds||0)-(a.createdAt?.seconds||0)).map(item => {
+        const status = String(item.status || "pending").toLowerCase();
+        const label = ({pending:"Đang chờ duyệt",submitted:"Đã gửi",under_review:"Đang xem xét",approved:"Đã duyệt",accepted:"Đã duyệt",completed:"Hoàn thành",rejected:"Chưa được duyệt"})[status] || status;
+        const rewards = item.rewardsGranted || {};
+        const rewardText = [["XP",rewards.xp],["Coin",rewards.coin],["CP",rewards.cp]].filter(([,v])=>Number(v)>0).map(([k,v])=>`${k} +${v}`).join(" · ");
+        return `<article class="mission-history-row"><div><strong>${escapeHTML(item.missionTitle || "Nhiệm vụ XNC")}</strong><small>${item.createdAt?.toDate ? item.createdAt.toDate().toLocaleString("vi-VN") : "Vừa gửi"}</small>${item.reviewNote ? `<p>${escapeHTML(item.reviewNote)}</p>` : ""}${rewardText ? `<small class="mission-reward">${escapeHTML(rewardText)}</small>` : ""}</div><span class="mission-status mission-status-${escapeHTML(status)}">${escapeHTML(label)}</span></article>`;
+      }).join("") : `<p>Bạn chưa gửi minh chứng cho nhiệm vụ nào.</p>`;
+    }
   } catch (error) {
     console.error("Member missions read failed:", error);
     if (detail) detail.textContent = "Không thể tải dữ liệu nhiệm vụ. Kiểm tra quyền đọc Firestore.";
@@ -499,8 +523,45 @@ function setupMemberSpace() {
   });
   $("close-member-space")?.addEventListener("click", () => {
     view.classList.add("hidden");
+    $("member-mission-hub")?.classList.add("hidden");
     grid.classList.remove("hidden");
     $("experience-area").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  const missionHub = $("member-mission-hub");
+  const openMissions = () => {
+    if (!currentUser) return toast("Vui lòng đăng nhập bằng tài khoản Member để sử dụng nhiệm vụ.");
+    view.classList.add("hidden");
+    missionHub?.classList.remove("hidden");
+    void loadMemberMissionsCard(currentUser);
+    missionHub?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const missionCard = [...view.querySelectorAll(".member-space-card")].find(item => item.querySelector("h3")?.textContent.trim() === "Missions");
+  if (missionCard && !missionCard.querySelector("[data-open-missions]")) {
+    const button = document.createElement("button"); button.type = "button"; button.className = "button button-outline"; button.dataset.openMissions = "true"; button.textContent = "Mở nhiệm vụ"; missionCard.append(button);
+  }
+  missionCard?.querySelector("[data-open-missions]")?.addEventListener("click", openMissions);
+  $("mission-hub-close")?.addEventListener("click", () => {
+    missionHub?.classList.add("hidden"); view.classList.remove("hidden");
+    view.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  missionHub?.addEventListener("submit", async event => {
+    const form = event.target.closest("[data-mission-submit]");
+    if (!form) return;
+    event.preventDefault();
+    const button = form.querySelector("button[type=submit]");
+    const status = form.querySelector(".mission-form-status");
+    const evidenceUrl = form.elements.evidenceUrl.value.trim();
+    const note = form.elements.note.value.trim();
+    if (!/^https:\/\/\S+$/i.test(evidenceUrl)) { status.textContent = "Vui lòng nhập liên kết HTTPS hợp lệ."; return; }
+    button.disabled = true; status.textContent = "Đang gửi minh chứng…";
+    try {
+      await callable("submitMissionCompletion")({ missionId: form.dataset.missionSubmit, evidenceUrl, note });
+      status.textContent = "Đã gửi minh chứng. Bài nộp đang chờ Admin xét duyệt.";
+      form.reset();
+      await loadMemberMissionsCard(currentUser);
+    } catch (error) {
+      status.textContent = error.message || "Không gửi được minh chứng.";
+    } finally { button.disabled = false; }
   });
 }
 
