@@ -19,6 +19,7 @@ function setupAdminTabs() {
   const audit = admin.querySelector('[aria-labelledby="profile-audit-title"]');
   const idm = admin.querySelector('[aria-labelledby="idm-audit-title"]');
   const approvals = admin.querySelector('[aria-labelledby="member-review-title"]');
+  const missionManagement = $("admin-mission-management");
   const accountTable = admin.querySelector(":scope > .account-table-wrap");
   const adminResult = $("admin-result");
   const detail = $("member-detail-panel");
@@ -38,6 +39,7 @@ function setupAdminTabs() {
   [toolbar, help, adminResult, profile].filter(Boolean).forEach(node => overview.append(node));
   [accountTable, detail].filter(Boolean).forEach(node => members.append(node));
   if (approvals) review.append(approvals);
+  if (missionManagement) review.append(missionManagement);
   [audit, idm].filter(Boolean).forEach(node => data.append(node));
   const activate = (name) => {
     const valid = ["overview", "members", "approvals", "data"].includes(name) ? name : "overview";
@@ -767,7 +769,7 @@ async function showSignedIn(user) {
       const tokenResult = await user.getIdTokenResult();
       showAdminAccess((String(user.email || "").toLowerCase() === BOOTSTRAP_ADMIN_EMAIL && user.emailVerified) || tokenResult.claims.xncAdmin === true);
     }
-    if (isAdmin) await loadAccounts();
+    if (isAdmin) { await loadAccounts(); await loadAdminMissions(); }
   } catch (error) {
     console.error("Profile read failed:", error);
     setCreationAccess(false);
@@ -1027,6 +1029,21 @@ $("account-table-body").addEventListener("click", async event => {
   } finally { button.disabled = false; }
 });
 
+async function loadCreatorMissions() {
+  if (!currentUser) return; const host=$("creator-mission-list"); if(!host)return;
+  try { const snap=await getDocs(query(collection(db,"missions"),where("createdBy.uid","==",currentUser.uid))); const rows=snap.docs.map(d=>({id:d.id,...d.data()}));
+    host.innerHTML=rows.length?rows.map(m=>`<article class="mission-card"><div class="mission-card-top"><span>${escapeHTML(m.budget?.source||"creator")}</span><span>${escapeHTML(m.status||"draft")}</span></div><h3>${escapeHTML(m.title||"Nhiệm vụ")}</h3><p>${escapeHTML(m.description||"")}</p></article>`).join(""):`<div class="mission-empty">Bạn chưa tạo nhiệm vụ nào.</div>`;
+  } catch(e){host.textContent=`Lỗi tải: ${e.code||e.message}`;}
+}
+$("creator-mission-form")?.addEventListener("submit",async e=>{e.preventDefault(); if(!currentUser||!canAccessCreation)return toast("Cần quyền Contributor trở lên."); const f=e.currentTarget,d=new FormData(f); const source=String(d.get("budgetSource")),reward=Number(d.get("rewardPerParticipant")),n=Number(d.get("maxParticipants")),days=Number(d.get("durationDays"));
+  if(!Number.isSafeInteger(reward)||reward<1||n<1||n>10)return toast("Thông số không hợp lệ."); const b=f.querySelector('button[type="submit"]'); b.disabled=true;
+  try { const {addDoc}=await import("./firebase/client.js"); await addDoc(collection(db,"missions"),{title:String(d.get("title")).trim(),description:String(d.get("description")).trim(),createdBy:{uid:currentUser.uid,email:currentUser.email||"",displayName:currentUser.displayName||""},budget:{source,currency:String(d.get("currency")),rewardPerParticipant:reward,total:reward*n,status:"not_reserved"},participantPolicy:{minParticipants:1,maxParticipants:source==="creator"?n:null,unlimited:source==="system"},durationDays:source==="creator"?days:null,status:"draft",createdAt:new Date(),updatedAt:new Date()}); $("creator-mission-feedback").textContent="Đã lưu bản nháp. Chưa khóa ngân sách, chưa gửi duyệt và chưa được mở."; f.reset(); await loadCreatorMissions();
+  } catch(err){$("creator-mission-feedback").textContent=`Không lưu được: ${err.code||err.message}`;} finally{b.disabled=false;}
+});
+async function loadAdminMissions(){if(!isAdmin)return;const host=$("admin-mission-list");if(!host)return;host.textContent="Đang tải…";try{const snap=await getDocs(collection(db,"missions"));const rows=snap.docs.map(d=>({id:d.id,...d.data()}));host.innerHTML=rows.length?rows.map(m=>`<article class="mission-card" data-admin-mission="${escapeHTML(m.id)}"><div class="mission-card-top"><span>${escapeHTML(m.budget?.source||"creator")}</span><span>${escapeHTML(m.status||"draft")}</span></div><h3>${escapeHTML(m.title||"Nhiệm vụ")}</h3><p>${escapeHTML(m.description||"")}</p><small>${escapeHTML(m.createdBy?.displayName||m.createdBy?.email||m.createdBy?.uid||"")}</small><div class="mission-admin-actions">${["draft","pending_admin","pending_auto_review"].includes(m.status)?'<button class="button button-primary" data-mission-decision="approve">Duyệt & mở</button><button class="button button-outline" data-mission-decision="reject">Từ chối</button>':''}${!["cancelled","closed"].includes(m.status)?'<button class="button button-outline" data-mission-decision="cancel">Hủy</button>':''}</div></article>`).join(""):`<div class="mission-empty">Chưa có nhiệm vụ.</div>`;}catch(e){host.textContent=`Lỗi tải: ${e.code||e.message}`;}}
+$("refresh-missions")?.addEventListener("click",loadAdminMissions);
+$("admin-mission-list")?.addEventListener("click",async e=>{const b=e.target.closest("[data-mission-decision]");if(!b||!isAdmin)return;const id=b.closest("[data-admin-mission]")?.dataset.adminMission,decision=b.dataset.missionDecision;if(!id||!confirm("Xác nhận thao tác này?"))return;b.disabled=true;try{const {updateDoc,doc}=await import("./firebase/client.js");const status=decision==="approve"?"approved":decision==="reject"?"rejected":"closed";await updateDoc(doc(db,"missions",id),{status,reviewedBy:currentUser.uid,reviewedAt:new Date(),updatedAt:new Date()});$("admin-mission-feedback").textContent=`Đã cập nhật: ${status}`;await loadAdminMissions();}catch(err){$("admin-mission-feedback").textContent=`Không cập nhật: ${err.code||err.message}`;}finally{b.disabled=false;}});
+
 onAuthStateChanged(auth, async user => {
   if (user) {
     setConnection("Firebase đã kết nối", "ok");
@@ -1047,7 +1064,8 @@ document.querySelectorAll("[data-area]").forEach(button => {
     if (area === "admin" && !isAdmin) return toast("Bạn không có quyền truy cập Admin.");
     if (area === "creation" && !canAccessCreation) return toast("Creation chỉ dành cho Contributor trở lên đã được duyệt.");
     setActiveArea(area);
-    if (area === "admin" && isAdmin) { setupAdminTabs(); if (!accountCache.length) loadAccounts(); loadMemberJoinRequests(); }
+    if (area === "creation") loadCreatorMissions();
+    if (area === "admin" && isAdmin) { setupAdminTabs(); if (!accountCache.length) loadAccounts(); loadMemberJoinRequests(); loadAdminMissions(); }
   });
 });
 
@@ -1070,7 +1088,7 @@ document.querySelectorAll(".nav-item").forEach(tab => {
     nextTab.focus();
     if (nextTab.dataset.area === "creation" && !canAccessCreation) return;
     setActiveArea(nextTab.dataset.area);
-    if (nextTab.dataset.area === "admin" && isAdmin) { setupAdminTabs(); if (!accountCache.length) loadAccounts(); loadMemberJoinRequests(); }
+    if (nextTab.dataset.area === "admin" && isAdmin) { setupAdminTabs(); if (!accountCache.length) loadAccounts(); loadMemberJoinRequests(); loadAdminMissions(); }
   });
 });
 

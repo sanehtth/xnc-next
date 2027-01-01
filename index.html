@@ -138,6 +138,22 @@
 
       <section class="area-section creation-section hidden" id="creation-area" data-tab-panel="creation">
         <div class="section-heading"><div><span class="section-kicker">03 / PRODUCTION</span><h2>XNC Creation</h2><p>Không gian sáng tạo dành cho Contributor trở lên đã được Admin phê duyệt.</p></div><span class="area-index">02</span></div>
+        <section class="member-review-panel" id="creator-mission-panel" aria-labelledby="creator-mission-title">
+          <div class="member-review-heading"><div><span class="section-kicker">CREATOR WORKSPACE</span><h3 id="creator-mission-title">Mission Creator · Tạo nhiệm vụ</h3><p>Contributor trở lên có thể tạo bản nháp nhiệm vụ.</p></div></div>
+          <form id="creator-mission-form" class="mission-create-form">
+            <label>Tên nhiệm vụ<input name="title" required maxlength="120"></label>
+            <label>Mô tả<textarea name="description" required maxlength="1500" rows="3"></textarea></label>
+            <div class="mission-form-grid">
+              <label>Nguồn ngân sách<select name="budgetSource"><option value="creator">Tài nguyên người tạo</option><option value="system">Ngân sách hệ thống</option></select></label>
+              <label>Đơn vị thưởng<select name="currency"><option value="coin">Coin</option><option value="xp">XP</option></select></label>
+              <label>Thưởng mỗi người<input name="rewardPerParticipant" type="number" min="1" max="1000000" value="100" required></label>
+              <label>Số người tối đa<input name="maxParticipants" type="number" min="1" max="10" value="1" required></label>
+              <label>Thời hạn<select name="durationDays"><option value="3">3 ngày</option><option value="4">4 ngày</option><option value="5">5 ngày</option></select></label>
+            </div>
+            <p class="admin-help">Creator-funded: 1–10 người, 3–5 ngày. System-funded: giới hạn và thời hạn do Admin/Founder quyết định.</p>
+            <button class="button button-primary" type="submit">Lưu bản nháp</button><p id="creator-mission-feedback" class="profile-message" aria-live="polite">Bản nháp chưa mở công khai và chưa trừ ngân sách.</p>
+          </form><h4>Nhiệm vụ tôi đã tạo</h4><div id="creator-mission-list" class="mission-list"></div>
+        </section>
         <div class="module-grid">
           <article class="module-card creation-card"><span class="module-icon">✧</span><h3>Character & Story Lab</h3><p>Nhân vật, kịch bản và Story DNA.</p><span class="module-state">Planned</span></article>
           <article class="module-card creation-card"><span class="module-icon">▧</span><h3>Asset Manager</h3><p>Thư viện hình ảnh, âm thanh và dữ liệu.</p><span class="module-state">Planned</span></article>
@@ -154,6 +170,10 @@
           <button class="admin-tab" type="button" role="tab" aria-selected="false" data-admin-tab="approvals">Trung tâm duyệt</button>
           <button class="admin-tab" type="button" role="tab" aria-selected="false" data-admin-tab="data">Dữ liệu &amp; IDM</button>
         </nav>
+        <section class="member-review-panel" id="admin-mission-management" aria-labelledby="admin-mission-title">
+          <div class="member-review-heading"><div><span class="section-kicker">MISSION GOVERNANCE</span><h3 id="admin-mission-title">Mission Management · Duyệt nhiệm vụ</h3><p>Danh sách nhiệm vụ và thao tác quản trị.</p></div><button class="button button-outline" id="refresh-missions" type="button">Làm mới nhiệm vụ</button></div>
+          <div class="mission-list" id="admin-mission-list">Nhấn làm mới để tải.</div><p id="admin-mission-feedback" class="profile-message" aria-live="polite"></p>
+        </section>
         <div class="admin-toolbar">
           <div><strong id="admin-count">Chưa tải danh sách</strong><p id="admin-note">Danh sách được lấy từ Firebase Authentication và đối chiếu với memberRequests, users.</p></div>
           <div class="admin-actions"><button id="refresh-accounts" class="button button-outline">Làm mới danh sách</button><button id="initialize-accounts" class="button button-primary">Khởi tạo hồ sơ còn thiếu</button></div>
