@@ -119,37 +119,14 @@ service cloud.firestore {
 
     match /missions/{missionId} {
       allow get, list: if true;
+      // All mission mutations are callable-only. Admin SDK validates creator,
+      // budget escrow, participant caps, deadlines and cancellation authority.
+      allow create, update, delete: if false;
+    }
 
-      function canClaimMission() {
-        return isActiveMember()
-          && resource.data.status in ["approved", "open"]
-          && (!("assignee" in resource.data) || resource.data.assignee == null);
-      }
-
-      function onlyClaimFieldsChanged() {
-        return request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(["assignee", "assignedAt", "updatedAt"]);
-      }
-
-      allow create: if isCreationRole()
-        && request.resource.data.createdBy.uid == request.auth.uid
-        && request.resource.data.status in ["draft", "ai_pending"];
-
-      allow update: if (
-          isCreationRole()
-          && resource.data.createdBy.uid == request.auth.uid
-          && resource.data.status in ["draft", "ai_pending"]
-          && request.resource.data.status in ["draft", "ai_pending"]
-        ) || (
-          isAdmin()
-          && request.resource.data.status in ["approved", "rejected", "closed", "draft"]
-        ) || (
-          canClaimMission()
-          && onlyClaimFieldsChanged()
-          && request.resource.data.assignee.uid == request.auth.uid
-        );
-
-      allow delete: if false;
+    match /missionParticipants/{participantId} {
+      allow get, list: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create, update, delete: if false;
     }
 
     // Submission creation and review are callable-function operations.
