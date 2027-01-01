@@ -367,6 +367,14 @@ function setActiveArea(area, { persist = true } = {}) {
     : area === "creation" && canAccessCreation ? "creation"
     : area === "community" ? "community" : "experience";
 
+  // Returning to Experience must always restore its launcher cards.
+  // Inner Member Space / Friends & Chat views are closed when switching areas.
+  if (allowedArea === "experience") {
+    $("member-space-view")?.classList.add("hidden");
+    $("social-space")?.classList.add("hidden");
+    document.querySelector("#experience-area .module-grid")?.classList.remove("hidden");
+  }
+
   document.querySelectorAll("[data-tab-panel]").forEach(panel => {
     panel.classList.toggle("hidden", panel.dataset.tabPanel !== allowedArea);
   });
