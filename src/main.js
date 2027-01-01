@@ -1032,13 +1032,103 @@ $("account-table-body").addEventListener("click", async event => {
 async function loadCreatorMissions() {
   if (!currentUser) return; const host=$("creator-mission-list"); if(!host)return;
   try { const snap=await getDocs(query(collection(db,"missions"),where("createdBy.uid","==",currentUser.uid))); const rows=snap.docs.map(d=>({id:d.id,...d.data()}));
-    host.innerHTML=rows.length?rows.map(m=>`<article class="mission-card"><div class="mission-card-top"><span>${escapeHTML(m.budget?.source||"creator")}</span><span>${escapeHTML(m.status||"draft")}</span></div><h3>${escapeHTML(m.title||"Nhiệm vụ")}</h3><p>${escapeHTML(m.description||"")}</p></article>`).join(""):`<div class="mission-empty">Bạn chưa tạo nhiệm vụ nào.</div>`;
+    host.innerHTML=rows.length?rows.map(m=>`<article class="mission-card"><div class="mission-card-top"><span>${escapeHTML(m.budget?.source||"creator")}</span><span>${escapeHTML(m.status||"draft")}</span></div><h3>${escapeHTML(m.title||"Nhiệm vụ")}</h3><p>${escapeHTML(m.description||"")}</p><small>Mã: ${escapeHTML(m.missionCode||m.id)}</small><p><strong>Điều kiện:</strong> ${escapeHTML(m.participationConditions||"Chưa khai báo")}</p><p><strong>Thưởng:</strong> ${(m.rewardsPerParticipant||[]).map(r=>`${Number(r.amount)} ${escapeHTML(r.type)}`).join(" + ")||"Chưa có"}</p></article>`).join(""):`<div class="mission-empty">Bạn chưa tạo nhiệm vụ nào.</div>`;
   } catch(e){host.textContent=`Lỗi tải: ${e.code||e.message}`;}
 }
-$("creator-mission-form")?.addEventListener("submit",async e=>{e.preventDefault(); if(!currentUser||!canAccessCreation)return toast("Cần quyền Contributor trở lên."); const f=e.currentTarget,d=new FormData(f); const source=String(d.get("budgetSource")),reward=Number(d.get("rewardPerParticipant")),n=Number(d.get("maxParticipants")),days=Number(d.get("durationDays"));
-  if(!Number.isSafeInteger(reward)||reward<1||n<1||n>10)return toast("Thông số không hợp lệ."); const b=f.querySelector('button[type="submit"]'); b.disabled=true;
-  try { const {addDoc}=await import("./firebase/client.js"); await addDoc(collection(db,"missions"),{title:String(d.get("title")).trim(),description:String(d.get("description")).trim(),createdBy:{uid:currentUser.uid,email:currentUser.email||"",displayName:currentUser.displayName||""},budget:{source,currency:String(d.get("currency")),rewardPerParticipant:reward,total:reward*n,status:"not_reserved"},participantPolicy:{minParticipants:1,maxParticipants:source==="creator"?n:null,unlimited:source==="system"},durationDays:source==="creator"?days:null,status:"draft",createdAt:new Date(),updatedAt:new Date()}); $("creator-mission-feedback").textContent="Đã lưu bản nháp. Chưa khóa ngân sách, chưa gửi duyệt và chưa được mở."; f.reset(); await loadCreatorMissions();
-  } catch(err){$("creator-mission-feedback").textContent=`Không lưu được: ${err.code||err.message}`;} finally{b.disabled=false;}
+const rewardRowsHost = $("mission-reward-rows");
+$("add-mission-reward")?.addEventListener("click", () => {
+  if (!rewardRowsHost) return;
+  const row = document.createElement("div");
+  row.className = "mission-reward-row";
+  row.innerHTML = `<label>Loại thưởng<select name="rewardType"><option value="coin">Coin</option><option value="xp">XP</option></select></label><label>Số lượng<input name="rewardAmount" type="number" min="1" max="1000000" value="100" required></label><button type="button" class="button button-outline remove-mission-reward">Xóa</button>`;
+  rewardRowsHost.appendChild(row);
+});
+rewardRowsHost?.addEventListener("click", event => {
+  const remove = event.target.closest(".remove-mission-reward");
+  if (!remove) return;
+  if (rewardRowsHost.querySelectorAll(".mission-reward-row").length <= 1) {
+    toast("Nhiệm vụ cần ít nhất một loại phần thưởng.");
+    return;
+  }
+  remove.closest(".mission-reward-row")?.remove();
+});
+
+$("creator-mission-form")?.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!currentUser || !canAccessCreation) return toast("Cần quyền Contributor trở lên.");
+  const form = event.currentTarget;
+  const data = new FormData(form);
+  const budgetSource = String(data.get("budgetSource") || "creator");
+  const maxParticipants = Number(data.get("maxParticipants"));
+  const durationDays = Number(data.get("durationDays"));
+  const rewardRows = [...form.querySelectorAll(".mission-reward-row")];
+  const rewardsPerParticipant = rewardRows.map(row => ({
+    type: String(row.querySelector('[name="rewardType"]')?.value || ""),
+    amount: Number(row.querySelector('[name="rewardAmount"]')?.value)
+  }));
+  const validTypes = new Set(["coin", "xp"]);
+  if (!rewardsPerParticipant.length || rewardsPerParticipant.some(r => !validTypes.has(r.type) || !Number.isSafeInteger(r.amount) || r.amount < 1 || r.amount > 1000000)) {
+    $("creator-mission-feedback").textContent = "Phần thưởng không hợp lệ. Kiểm tra từng loại và số lượng.";
+    return;
+  }
+  if (!Number.isInteger(maxParticipants) || maxParticipants < 1 || maxParticipants > 10) {
+    $("creator-mission-feedback").textContent = "Số người tham gia phải từ 1 đến 10 ở bản thiết lập hiện tại.";
+    return;
+  }
+  if (budgetSource === "creator" && ![3, 4, 5].includes(durationDays)) {
+    $("creator-mission-feedback").textContent = "Nhiệm vụ dùng tài nguyên người tạo chỉ được chọn 3–5 ngày.";
+    return;
+  }
+  const conditions = String(data.get("participationConditions") || "").trim();
+  if (!conditions) {
+    $("creator-mission-feedback").textContent = "Vui lòng nhập điều kiện tham gia.";
+    return;
+  }
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  $("creator-mission-feedback").textContent = "Đang lưu bản nháp…";
+  try {
+    const { addDoc, updateDoc } = await import("./firebase/client.js");
+    const totalByType = Object.fromEntries(["coin", "xp"].map(type => [
+      type,
+      rewardsPerParticipant.filter(r => r.type === type).reduce((sum, r) => sum + r.amount, 0)
+    ]));
+    const created = await addDoc(collection(db, "missions"), {
+      title: String(data.get("title") || "").trim(),
+      description: String(data.get("description") || "").trim(),
+      participationConditions: conditions,
+      createdBy: { uid: currentUser.uid, email: currentUser.email || "", displayName: currentUser.displayName || "" },
+      rewardsPerParticipant,
+      budget: {
+        source: budgetSource,
+        totals: budgetSource === "creator" ? {
+          coin: totalByType.coin * maxParticipants,
+          xp: totalByType.xp * maxParticipants
+        } : null,
+        status: "not_reserved"
+      },
+      participantPolicy: { minParticipants: 1, maxParticipants: budgetSource === "creator" ? maxParticipants : null, unlimited: budgetSource === "system" },
+      durationPolicy: budgetSource === "creator"
+        ? { mode: "fixed", durationDays, editableBy: "creator_before_submission" }
+        : { mode: "admin_controlled", durationDays: null, editableBy: "admin_founder" },
+      status: budgetSource === "creator" ? "draft" : "pending_admin",
+      createdAt: new Date(),
+      updatedAt: new Date()
+    });
+    const now = new Date();
+    const dateKey = `${now.getFullYear()}${String(now.getMonth()+1).padStart(2,"0")}${String(now.getDate()).padStart(2,"0")}`;
+    const missionCode = `XNC-MSN-${dateKey}-${created.id.slice(0,6).toUpperCase()}`;
+    await updateDoc(doc(db, "missions", created.id), { missionCode, updatedAt: new Date() });
+    $("creator-mission-feedback").textContent = `Đã lưu nhiệm vụ ${missionCode}. Mã ID duy nhất: ${created.id}. Chưa khóa ngân sách và chưa mở cho người tham gia.`;
+    form.reset();
+    rewardRowsHost.innerHTML = `<div class="mission-reward-row"><label>Loại thưởng<select name="rewardType"><option value="coin">Coin</option><option value="xp">XP</option></select></label><label>Số lượng<input name="rewardAmount" type="number" min="1" max="1000000" value="100" required></label><button type="button" class="button button-outline remove-mission-reward">Xóa</button></div>`;
+    await loadCreatorMissions();
+  } catch (error) {
+    console.error("Mission draft save failed:", error);
+    $("creator-mission-feedback").textContent = `Không lưu được nhiệm vụ: ${error.code || error.message}`;
+  } finally {
+    button.disabled = false;
+  }
 });
 async function loadAdminMissions(){if(!isAdmin)return;const host=$("admin-mission-list");if(!host)return;host.textContent="Đang tải…";try{const snap=await getDocs(collection(db,"missions"));const rows=snap.docs.map(d=>({id:d.id,...d.data()}));host.innerHTML=rows.length?rows.map(m=>`<article class="mission-card" data-admin-mission="${escapeHTML(m.id)}"><div class="mission-card-top"><span>${escapeHTML(m.budget?.source||"creator")}</span><span>${escapeHTML(m.status||"draft")}</span></div><h3>${escapeHTML(m.title||"Nhiệm vụ")}</h3><p>${escapeHTML(m.description||"")}</p><small>${escapeHTML(m.createdBy?.displayName||m.createdBy?.email||m.createdBy?.uid||"")}</small><div class="mission-admin-actions">${["draft","pending_admin","pending_auto_review"].includes(m.status)?'<button class="button button-primary" data-mission-decision="approve">Duyệt & mở</button><button class="button button-outline" data-mission-decision="reject">Từ chối</button>':''}${!["cancelled","closed"].includes(m.status)?'<button class="button button-outline" data-mission-decision="cancel">Hủy</button>':''}</div></article>`).join(""):`<div class="mission-empty">Chưa có nhiệm vụ.</div>`;}catch(e){host.textContent=`Lỗi tải: ${e.code||e.message}`;}}
 $("refresh-missions")?.addEventListener("click",loadAdminMissions);
