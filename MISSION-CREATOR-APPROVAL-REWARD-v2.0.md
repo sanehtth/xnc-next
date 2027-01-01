@@ -1,4 +1,4 @@
-# XNC Mission Creator Approval Reward v2.0
+# XNC Mission Creator Approval Reward v2.2
 
 ## Policy
 - Creator-funded missions: no creator approval reward. The creator's reserved resources are for participant rewards only.

@@ -1239,7 +1239,7 @@ exports.submitMissionCompletion = onCall({ region: REGION }, async request => {
 exports.reviewMissionCompletion = onCall({ region: REGION }, async request => {
   const auth = await requireAdmin(request);
   const submissionId = cleanString(request.data?.submissionId, 150);
-  const decision = cleanString(request.data?.decision, 20);
+  const decision = cleanString(request.data?.decision || request.data?.action, 30);
   const note = cleanString(request.data?.note, 500);
   if (!submissionId || !["approve", "reject"].includes(decision)) {
     throw new HttpsError("invalid-argument", "Quyết định duyệt không hợp lệ.");
@@ -1303,7 +1303,7 @@ exports.reviewXncMission = onCall({ region: REGION }, async request => {
   const decision = cleanString(request.data?.decision, 20);
   const rewardMode = cleanString(request.data?.rewardMode || "none", 20);
   if (!missionId || !["approve", "reject", "cancel", "grant_creator_reward"].includes(decision)) {
-    throw new HttpsError("invalid-argument", "Thông tin duyệt nhiệm vụ không hợp lệ.");
+    throw new HttpsError("invalid-argument", `Quyết định nhiệm vụ không hợp lệ: ${decision || "trống"}.`);
   }
   if (!["none", "20", "40", "60", "custom"].includes(rewardMode)) {
     throw new HttpsError("invalid-argument", "Tỷ lệ thưởng người tạo không hợp lệ.");

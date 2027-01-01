@@ -1232,7 +1232,7 @@ $("admin-mission-list")?.addEventListener("click",async e=>{
   try{
     const {httpsCallable,functions}=await import("./firebase/client.js");
     const review=httpsCallable(functions,"reviewXncMission");
-    const response=await review({missionId:id,decision,rewardMode,customRewards});
+    const response=await review({missionId:id,decision,action:decision,rewardMode,customRewards});
     const data=response.data||{};
     $("admin-mission-feedback").textContent=["approve","grant_creator_reward"].includes(decision)?`Đã xử lý. Thưởng người tạo: ${Number(data.creatorReward?.coin||0)} Coin + ${Number(data.creatorReward?.xp||0)} XP.`:`Đã cập nhật: ${data.status||decision}`;
     await loadAdminMissions();
