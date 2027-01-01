@@ -8,7 +8,7 @@
 - Creator approval reward and participant completion reward are separate transactions.
 
 ## Backend
-- Callable: `reviewMission` in `functions/index.js`.
+- Callable: `reviewXncMission` in `functions/index.js`.
 - Admin/Founder authorization is server-side.
 - Approval, creator balance update, creator ledger entries, and mission reward metadata are committed in one Firestore transaction.
 - `creatorRewardStatus` is used as the once-only guard.

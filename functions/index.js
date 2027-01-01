@@ -1297,7 +1297,7 @@ exports.reviewMissionCompletion = onCall({ region: REGION }, async request => {
 
 // Admin/Founder mission governance. Creator approval reward is calculated per
 // participant reward bundle and granted exactly once in the same transaction.
-exports.reviewMission = onCall({ region: REGION }, async request => {
+exports.reviewXncMission = onCall({ region: REGION }, async request => {
   const auth = await requireAdmin(request);
   const missionId = cleanString(request.data?.missionId, 150);
   const decision = cleanString(request.data?.decision, 20);
