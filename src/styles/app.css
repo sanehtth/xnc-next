@@ -226,3 +226,6 @@
 
 /* Keep selected XNC workspaces visible below the sticky navigation. */
 [data-tab-panel]{scroll-margin-top:104px}
+
+/* XNC area navigation: deterministic workspace positioning */
+[data-tab-panel]{scroll-margin-top:100px}

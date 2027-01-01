@@ -387,13 +387,17 @@ function setActiveArea(area, { persist = true } = {}) {
     : area === "creation" && canAccessCreation ? "creation"
     : area === "community" ? "community" : "experience";
 
-  // Returning to Experience must always restore its launcher cards.
-  // Inner Member Space / Friends & Chat views are closed when switching areas.
-  if (allowedArea === "experience") {
+  // Close nested Experience views when leaving Experience.
+  if (allowedArea !== "experience") {
     $("member-space-view")?.classList.add("hidden");
     $("social-space")?.classList.add("hidden");
     document.querySelector("#experience-area .module-grid")?.classList.remove("hidden");
   }
+
+  // Switch workspaces deterministically; do not rely on competing smooth-scroll calls.
+  const isExperience = allowedArea === "experience";
+  $("home")?.classList.toggle("hidden", !isExperience);
+  document.querySelector(".status-panel")?.classList.toggle("hidden", !isExperience);
 
   document.querySelectorAll("[data-tab-panel]").forEach(panel => {
     panel.classList.toggle("hidden", panel.dataset.tabPanel !== allowedArea);
@@ -410,19 +414,20 @@ function setActiveArea(area, { persist = true } = {}) {
     button.setAttribute("aria-pressed", String(button.dataset.area === allowedArea));
   });
 
-  // Persist public areas only. Admin access is recalculated from Firebase.
   if (persist && ["experience", "community", "creation"].includes(allowedArea)) {
     try { localStorage.setItem(AREA_STORAGE_KEY, allowedArea); }
     catch (error) { console.warn("Could not save selected XNC area:", error); }
   }
 
-  // Navigate to the selected workspace instead of returning to the always-visible hero.
   const targetPanel = document.querySelector(`[data-tab-panel="${allowedArea}"]`);
   if (targetPanel) {
-    targetPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+    requestAnimationFrame(() => {
+      const topbar = document.querySelector(".topbar");
+      const top = targetPanel.getBoundingClientRect().top + window.scrollY - (topbar?.offsetHeight || 0) - 12;
+      window.scrollTo({ top: Math.max(0, top), behavior: "auto" });
+    });
   } else {
-    console.warn(`[XNC Navigation] Missing workspace panel: ${allowedArea}`);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    console.error(`[XNC Navigation] Missing workspace panel: ${allowedArea}`);
   }
 }
 function showAdminAccess(enabled) {
