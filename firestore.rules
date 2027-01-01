@@ -133,16 +133,13 @@ service cloud.firestore {
 
       allow create: if isCreationRole()
         && request.resource.data.createdBy.uid == request.auth.uid
-        && request.resource.data.status in ["draft", "ai_pending"];
+        && request.resource.data.status in ["draft", "ai_pending", "pending_admin"];
 
       allow update: if (
           isCreationRole()
           && resource.data.createdBy.uid == request.auth.uid
           && resource.data.status in ["draft", "ai_pending"]
           && request.resource.data.status in ["draft", "ai_pending"]
-        ) || (
-          isAdmin()
-          && request.resource.data.status in ["approved", "rejected", "closed", "draft"]
         ) || (
           canClaimMission()
           && onlyClaimFieldsChanged()

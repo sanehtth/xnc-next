@@ -241,3 +241,11 @@
 #my-mission-assignments .mission-history-row .mission-submit-form{max-width:520px}
 #member-mission-list .mission-card>button{margin-top:12px}
 @media(max-width:680px){#my-mission-assignments .mission-history-row{align-items:stretch;flex-direction:column}}
+
+/* Admin mission creator-approval reward controls */
+.creator-approval-config{display:grid;gap:9px;margin:14px 0;padding:13px;border:1px solid var(--line);border-radius:12px;background:rgba(140,203,122,.055)}
+.creator-approval-config>small,.creator-reward-preview{color:var(--muted);font-size:11px}
+.creator-approval-config label{display:grid;gap:6px;font-size:11px;color:var(--muted)}
+.creator-approval-config select,.creator-approval-config input{width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:rgba(0,0,0,.18);color:inherit;font:inherit}
+.creator-reward-custom{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.creator-reward-custom.hidden{display:none}

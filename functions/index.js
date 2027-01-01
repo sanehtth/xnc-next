@@ -1295,6 +1295,115 @@ exports.reviewMissionCompletion = onCall({ region: REGION }, async request => {
   return { ok: true, decision, reward };
 });
 
+// Admin/Founder mission governance. Creator approval reward is calculated per
+// participant reward bundle and granted exactly once in the same transaction.
+exports.reviewMission = onCall({ region: REGION }, async request => {
+  const auth = await requireAdmin(request);
+  const missionId = cleanString(request.data?.missionId, 150);
+  const decision = cleanString(request.data?.decision, 20);
+  const rewardMode = cleanString(request.data?.rewardMode || "none", 20);
+  if (!missionId || !["approve", "reject", "cancel", "grant_creator_reward"].includes(decision)) {
+    throw new HttpsError("invalid-argument", "Thông tin duyệt nhiệm vụ không hợp lệ.");
+  }
+  if (!["none", "20", "40", "60", "custom"].includes(rewardMode)) {
+    throw new HttpsError("invalid-argument", "Tỷ lệ thưởng người tạo không hợp lệ.");
+  }
+  const customRewards = request.data?.customRewards || {};
+  const missionRef = db.doc(`missions/${missionId}`);
+  let result;
+  await db.runTransaction(async tx => {
+    const missionSnap = await tx.get(missionRef);
+    if (!missionSnap.exists) throw new HttpsError("not-found", "Không tìm thấy nhiệm vụ.");
+    const mission = missionSnap.data();
+    if (decision === "cancel") {
+      if (["cancelled", "closed", "rejected"].includes(String(mission.status))) {
+        throw new HttpsError("failed-precondition", "Nhiệm vụ đã đóng hoặc đã hủy.");
+      }
+      tx.update(missionRef, { status: "cancelled", cancelledBy: auth.uid,
+        cancelledAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+      result = { status: "cancelled", creatorReward: null };
+      return;
+    }
+    const isRewardBackfill = decision === "grant_creator_reward";
+    if (isRewardBackfill) {
+      if (mission.status !== "approved" || mission.budget?.source !== "system") {
+        throw new HttpsError("failed-precondition", "Chỉ nhiệm vụ hệ thống đã duyệt mới được cấp bù thưởng người tạo.");
+      }
+    } else if (!["draft", "pending_admin", "pending_auto_review", "pending_review"].includes(String(mission.status))) {
+      throw new HttpsError("failed-precondition", "Nhiệm vụ không còn ở trạng thái chờ duyệt.");
+    }
+    if (String(mission.createdBy?.uid || "") === auth.uid) {
+      throw new HttpsError("permission-denied", "Không thể tự duyệt nhiệm vụ do mình tạo.");
+    }
+    if (decision === "reject") {
+      tx.update(missionRef, { status: "rejected", reviewedBy: auth.uid,
+        reviewedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+      result = { status: "rejected", creatorReward: null };
+      return;
+    }
+    const isSystemFunded = String(mission.budget?.source || "") === "system";
+    let creatorReward = { coin: 0, xp: 0 };
+    let creatorRewardStatus = "not_applicable";
+    if (isSystemFunded) {
+      if (mission.creatorRewardStatus === "granted") {
+        throw new HttpsError("already-exists", "Thưởng người tạo đã được cấp trước đó.");
+      }
+      const rows = Array.isArray(mission.rewardsPerParticipant) ? mission.rewardsPerParticipant : [];
+      const participantBase = rows.reduce((acc, row) => {
+        const type = String(row?.type || "").toLowerCase();
+        const amount = Number(row?.amount || 0);
+        if (!["coin", "xp"].includes(type) || !Number.isSafeInteger(amount) || amount < 0) {
+          throw new HttpsError("failed-precondition", "Cấu hình phần thưởng người tham gia không hợp lệ.");
+        }
+        acc[type] += amount;
+        return acc;
+      }, { coin: 0, xp: 0 });
+      if (rewardMode === "none") throw new HttpsError("invalid-argument", "Cần chọn mức thưởng người tạo.");
+      if (rewardMode === "custom") {
+        creatorReward = { coin: Number(customRewards.coin || 0), xp: Number(customRewards.xp || 0) };
+      } else {
+        const percent = Number(rewardMode);
+        creatorReward = { coin: Math.floor(participantBase.coin * percent / 100), xp: Math.floor(participantBase.xp * percent / 100) };
+      }
+      if (![creatorReward.coin, creatorReward.xp].every(v => Number.isSafeInteger(v) && v >= 0 && v <= 1000000)) {
+        throw new HttpsError("invalid-argument", "Giá trị thưởng tùy chỉnh phải là số nguyên không âm trong giới hạn.");
+      }
+      const creatorUid = cleanString(mission.createdBy?.uid, 128);
+      if (!creatorUid) throw new HttpsError("failed-precondition", "Nhiệm vụ thiếu UID người tạo.");
+      const creatorRef = db.doc(`memberRequests/${creatorUid}`);
+      const creatorSnap = await tx.get(creatorRef);
+      if (!creatorSnap.exists) throw new HttpsError("not-found", "Không tìm thấy hồ sơ người tạo.");
+      const creator = creatorSnap.data();
+      if (effectiveAccountState(creator) !== "active") throw new HttpsError("failed-precondition", "Tài khoản người tạo đang bị khóa hoặc tạm ngưng.");
+      const nextCoin = Number(creator.coin || 0) + creatorReward.coin;
+      const nextXp = Number(creator.xp || 0) + creatorReward.xp;
+      if (![nextCoin, nextXp].every(Number.isSafeInteger)) throw new HttpsError("failed-precondition", "Số dư người tạo không hợp lệ.");
+      if (creatorReward.coin > 0 || creatorReward.xp > 0) {
+        tx.update(creatorRef, { coin: nextCoin, xp: nextXp, updatedAt: FieldValue.serverTimestamp() });
+        if (creatorReward.coin > 0) tx.create(db.collection("shopTransactions").doc(`mission_creator_${missionId}`), {
+          uid: creatorUid, amount: creatorReward.coin, currency: "COIN", direction: "credit",
+          type: "mission_creator_approval_reward", sourceId: missionId, missionId,
+          approvedBy: auth.uid, createdAt: FieldValue.serverTimestamp()
+        });
+        if (creatorReward.xp > 0) tx.create(db.collection("xpTransactions").doc(`mission_creator_${missionId}`), {
+          uid: creatorUid, amount: creatorReward.xp, type: "mission_creator_approval_reward",
+          sourceId: missionId, missionId, approvedBy: auth.uid, createdAt: FieldValue.serverTimestamp()
+        });
+      }
+      creatorRewardStatus = "granted";
+    }
+    tx.update(missionRef, { status: "approved", ...(isRewardBackfill ? { creatorRewardBackfilledBy: auth.uid, creatorRewardBackfilledAt: FieldValue.serverTimestamp() } : { reviewedBy: auth.uid, reviewedAt: FieldValue.serverTimestamp() }),
+      updatedAt: FieldValue.serverTimestamp(),
+      creatorRewardStatus,
+      creatorApprovalReward: { mode: isSystemFunded ? rewardMode : "not_applicable",
+        coin: creatorReward.coin, xp: creatorReward.xp, basis: "per_participant_reward",
+        grantedAt: FieldValue.serverTimestamp(), grantedTo: isSystemFunded ? mission.createdBy.uid : null }
+    });
+    result = { status: "approved", creatorReward, creatorRewardStatus, backfilled: isRewardBackfill };
+  });
+  return { ok: true, ...result };
+});
+
 // ============================================================
 // XNC PHASE 4 — CONTRIBUTION POINT REDEMPTION
 // Products must be active and carry an enabled contribution redemption option.

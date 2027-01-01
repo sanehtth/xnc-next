@@ -1166,9 +1166,79 @@ $("creator-mission-form")?.addEventListener("submit", async event => {
     button.disabled = false;
   }
 });
-async function loadAdminMissions(){if(!isAdmin)return;const host=$("admin-mission-list");if(!host)return;host.textContent="Đang tải…";try{const snap=await getDocs(collection(db,"missions"));const rows=snap.docs.map(d=>({id:d.id,...d.data()}));host.innerHTML=rows.length?rows.map(m=>`<article class="mission-card" data-admin-mission="${escapeHTML(m.id)}"><div class="mission-card-top"><span>${escapeHTML(m.budget?.source||"creator")}</span><span>${escapeHTML(m.status||"draft")}</span></div><h3>${escapeHTML(m.title||"Nhiệm vụ")}</h3><p>${escapeHTML(m.description||"")}</p><small>${escapeHTML(m.createdBy?.displayName||m.createdBy?.email||m.createdBy?.uid||"")}</small><div class="mission-admin-actions">${["draft","pending_admin","pending_auto_review"].includes(m.status)?'<button class="button button-primary" data-mission-decision="approve">Duyệt & mở</button><button class="button button-outline" data-mission-decision="reject">Từ chối</button>':''}${!["cancelled","closed"].includes(m.status)?'<button class="button button-outline" data-mission-decision="cancel">Hủy</button>':''}</div></article>`).join(""):`<div class="mission-empty">Chưa có nhiệm vụ.</div>`;}catch(e){host.textContent=`Lỗi tải: ${e.code||e.message}`;}}
+async function loadAdminMissions(){
+  if(!isAdmin)return;
+  const host=$("admin-mission-list"); if(!host)return;
+  host.textContent="Đang tải…";
+  try{
+    const snap=await getDocs(collection(db,"missions"));
+    const rows=snap.docs.map(d=>({id:d.id,...d.data()}));
+    host.innerHTML=rows.length?rows.map(m=>{
+      const systemFunded=String(m.budget?.source||"")==="system";
+      const rewards=(m.rewardsPerParticipant||[]).map(r=>`${Number(r.amount)||0} ${escapeHTML(r.type||"")}`).join(" + ")||"Chưa cấu hình";
+      const base=(m.rewardsPerParticipant||[]).reduce((a,r)=>{const t=String(r.type||"").toLowerCase();if(["coin","xp"].includes(t))a[t]+=Number(r.amount)||0;return a;},{coin:0,xp:0});
+      return `<article class="mission-card" data-admin-mission="${escapeHTML(m.id)}" data-system-funded="${systemFunded}">
+        <div class="mission-card-top"><span>${systemFunded?"Ngân sách hệ thống":"Tài nguyên người tạo"}</span><span>${escapeHTML(m.status||"draft")}</span></div>
+        <h3>${escapeHTML(m.title||"Nhiệm vụ")}</h3><p>${escapeHTML(m.description||"")}</p>
+        <small>Người tạo: ${escapeHTML(m.createdBy?.displayName||m.createdBy?.email||m.createdBy?.uid||"—")}</small>
+        <p><strong>Thưởng mỗi người:</strong> ${rewards}</p>
+        ${systemFunded&&["draft","pending_admin","pending_review"].includes(m.status)?`<div class="creator-approval-config"><strong>Thưởng người tạo khi duyệt</strong><small>Tính trên phần thưởng của một người: ${base.coin} Coin + ${base.xp} XP</small>
+          <label>Tỷ lệ thưởng<select class="creator-reward-mode"><option value="20">20%</option><option value="40">40%</option><option value="60">60%</option><option value="custom">Tùy chỉnh giá trị</option></select></label>
+          <div class="creator-reward-custom hidden"><label>Coin<input class="creator-custom-coin" type="number" min="0" max="1000000" step="1" value="0"></label><label>XP<input class="creator-custom-xp" type="number" min="0" max="1000000" step="1" value="0"></label></div>
+          <small class="creator-reward-preview">Dự kiến: ${Math.floor(base.coin*.2)} Coin + ${Math.floor(base.xp*.2)} XP</small></div>`:""}
+        ${m.creatorApprovalReward?`<p><strong>Thưởng người tạo:</strong> ${Number(m.creatorApprovalReward.coin||0)} Coin + ${Number(m.creatorApprovalReward.xp||0)} XP (${escapeHTML(m.creatorApprovalReward.mode||"—")})</p>`:""}
+        <div class="mission-admin-actions">${["draft","pending_admin","pending_auto_review","pending_review"].includes(m.status)?'<button class="button button-primary" data-mission-decision="approve">Duyệt & mở</button><button class="button button-outline" data-mission-decision="reject">Từ chối</button>':''}${m.status==="approved"&&systemFunded&&m.creatorRewardStatus!=="granted"?'<button class="button button-primary" data-mission-decision="grant_creator_reward">Cấp bù thưởng người tạo</button>':''}${!["cancelled","closed","rejected"].includes(m.status)?'<button class="button button-outline" data-mission-decision="cancel">Hủy</button>':''}</div>
+      </article>`;
+    }).join(""):`<div class="mission-empty">Chưa có nhiệm vụ.</div>`;
+  }catch(e){host.textContent=`Lỗi tải: ${e.code||e.message}`;}
+}
 $("refresh-missions")?.addEventListener("click",loadAdminMissions);
-$("admin-mission-list")?.addEventListener("click",async e=>{const b=e.target.closest("[data-mission-decision]");if(!b||!isAdmin)return;const id=b.closest("[data-admin-mission]")?.dataset.adminMission,decision=b.dataset.missionDecision;if(!id||!confirm("Xác nhận thao tác này?"))return;b.disabled=true;try{const {updateDoc,doc}=await import("./firebase/client.js");const status=decision==="approve"?"approved":decision==="reject"?"rejected":"closed";await updateDoc(doc(db,"missions",id),{status,reviewedBy:currentUser.uid,reviewedAt:new Date(),updatedAt:new Date()});$("admin-mission-feedback").textContent=`Đã cập nhật: ${status}`;await loadAdminMissions();}catch(err){$("admin-mission-feedback").textContent=`Không cập nhật: ${err.code||err.message}`;}finally{b.disabled=false;}});
+$("admin-mission-list")?.addEventListener("change",e=>{
+  const card=e.target.closest("[data-admin-mission]"); if(!card)return;
+  const mode=card.querySelector(".creator-reward-mode");
+  const custom=card.querySelector(".creator-reward-custom");
+  const preview=card.querySelector(".creator-reward-preview");
+  if(!mode||!preview)return;
+  const base=(card.querySelector("p strong")?.parentElement?.textContent||"");
+  const rewardLine=card.querySelector("p strong")?.parentElement;
+  const txt=rewardLine?.textContent||"";
+  const coin=Number((txt.match(/ (\d+)\s*Coin/i)||[])[1]||0);
+  const xp=Number((txt.match(/ (\d+)\s*XP/i)||[])[1]||0);
+  custom?.classList.toggle("hidden",mode.value!=="custom");
+  if(mode.value==="custom") preview.textContent=`Tùy chỉnh: ${card.querySelector(".creator-custom-coin")?.value||0} Coin + ${card.querySelector(".creator-custom-xp")?.value||0} XP`;
+  else preview.textContent=`Dự kiến: ${Math.floor(coin*Number(mode.value)/100)} Coin + ${Math.floor(xp*Number(mode.value)/100)} XP`;
+});
+$("admin-mission-list")?.addEventListener("input",e=>{
+  if(!e.target.matches(".creator-custom-coin,.creator-custom-xp"))return;
+  const card=e.target.closest("[data-admin-mission]");
+  const preview=card?.querySelector(".creator-reward-preview");
+  if(preview)preview.textContent=`Tùy chỉnh: ${card.querySelector(".creator-custom-coin")?.value||0} Coin + ${card.querySelector(".creator-custom-xp")?.value||0} XP`;
+});
+$("admin-mission-list")?.addEventListener("click",async e=>{
+  const b=e.target.closest("[data-mission-decision]"); if(!b||!isAdmin)return;
+  const card=b.closest("[data-admin-mission]"),id=card?.dataset.adminMission,decision=b.dataset.missionDecision;
+  if(!id)return;
+  let rewardMode="none",customRewards={coin:0,xp:0};
+  if(["approve","grant_creator_reward"].includes(decision)&&card.dataset.systemFunded==="true"){
+    rewardMode=card.querySelector(".creator-reward-mode")?.value||"20";
+    if(rewardMode==="custom"){
+      customRewards={coin:Number(card.querySelector(".creator-custom-coin")?.value||0),xp:Number(card.querySelector(".creator-custom-xp")?.value||0)};
+      if(![customRewards.coin,customRewards.xp].every(v=>Number.isSafeInteger(v)&&v>=0&&v<=1000000))return toast("Giá trị thưởng tùy chỉnh không hợp lệ.");
+    }
+  }
+  const summary=["approve","grant_creator_reward"].includes(decision)&&card.dataset.systemFunded==="true"?`\nThưởng người tạo: ${rewardMode==="custom"?`${customRewards.coin} Coin + ${customRewards.xp} XP`:`${rewardMode}% theo thưởng của một người`}`:"";
+  if(!confirm(`Xác nhận ${decision} nhiệm vụ này?${summary}`))return;
+  b.disabled=true;
+  try{
+    const {httpsCallable,functions}=await import("./firebase/client.js");
+    const review=httpsCallable(functions,"reviewMission");
+    const response=await review({missionId:id,decision,rewardMode,customRewards});
+    const data=response.data||{};
+    $("admin-mission-feedback").textContent=["approve","grant_creator_reward"].includes(decision)?`Đã xử lý. Thưởng người tạo: ${Number(data.creatorReward?.coin||0)} Coin + ${Number(data.creatorReward?.xp||0)} XP.`:`Đã cập nhật: ${data.status||decision}`;
+    await loadAdminMissions();
+  }catch(err){console.error("Mission governance failed",err);$("admin-mission-feedback").textContent=`Không cập nhật được: ${err.code||err.message}`;}
+  finally{b.disabled=false;}
+});
 
 onAuthStateChanged(auth, async user => {
   if (user) {
