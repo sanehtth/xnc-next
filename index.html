@@ -66,7 +66,7 @@
         </section>
         <div class="module-grid">
           <button class="module-card experience-card module-card-action" id="open-member-space" type="button"><span class="module-icon">✦</span><h3>Member Space</h3><p>Hồ sơ, cấp độ, bạn bè và hoạt động cá nhân.</p><span class="module-state">Mở không gian thành viên →</span></button>
-          <article class="module-card experience-card"><span class="module-icon">◎</span><h3>Missions & Rewards</h3><p>Nhiệm vụ, XP, Level và Coin.</p><span class="module-state">Foundation · Đang xây dựng</span></article>
+          <button class="module-card experience-card module-card-action" id="open-missions-hub" type="button"><span class="module-icon">◎</span><h3>Missions &amp; Rewards</h3><p>Khám phá nhiệm vụ, gửi minh chứng và theo dõi phần thưởng.</p><span class="module-state">Mở trung tâm nhiệm vụ →</span></button>
           <article class="module-card experience-card"><span class="module-icon">◇</span><h3>Game & Community</h3><p>Trò chơi nhỏ và hoạt động cộng đồng.</p><span class="module-state">Foundation · Đang xây dựng</span></article>
           <article class="module-card experience-card"><span class="module-icon">▤</span><h3>Shop & Wallet</h3><p>Vật phẩm, giao dịch và lịch sử ví.</p><span class="module-state">Foundation · Đang xây dựng</span></article>
           <button class="module-card experience-card module-card-button" id="open-social-space" type="button"><span class="module-icon">♧</span><h3>Friends &amp; Chat</h3><p>Kết bạn, quản lý lời mời và trò chuyện riêng tư.</p><span class="module-state">Shared Core · Friends MVP</span></button>
@@ -83,14 +83,13 @@
             <article class="member-space-card"><span class="module-icon">♧</span><h3>Chat</h3><p>Lối vào dịch vụ trò chuyện dùng chung, truy cập từ bạn bè và Game & Community.</p><button class="button button-outline" type="button" data-open-social-space>Trung tâm kết nối</button><span class="module-state">Giao diện có sẵn · Chat backend đang phát triển</span></article>
             <article class="member-space-card"><span class="module-icon">⚙</span><h3>Settings & Privacy</h3><p>Thiết lập tài khoản, quyền riêng tư, chặn và báo cáo.</p><span class="module-state">Đang xây dựng</span></article>
           </div>
-          <section class="mission-hub hidden" id="member-mission-hub" aria-labelledby="member-mission-title">
-            <div class="mission-hub-heading"><div><span class="section-kicker">XNC EXPERIENCE · MISSIONS</span><h2 id="member-mission-title">Nhiệm vụ của bạn</h2><p>Chọn nhiệm vụ đang mở, hoàn thành yêu cầu và gửi liên kết minh chứng để được xét duyệt.</p></div><button class="button button-outline" id="mission-hub-close" type="button">← Về Member Space</button></div>
+        </section>
+        <section class="mission-hub hidden" id="member-mission-hub" aria-labelledby="member-mission-title">
+            <div class="mission-hub-heading"><div><span class="section-kicker">XNC EXPERIENCE · MISSIONS</span><h2 id="member-mission-title">Nhiệm vụ của bạn</h2><p>Chọn nhiệm vụ đang mở, hoàn thành yêu cầu và gửi liên kết minh chứng để được xét duyệt.</p></div><button class="button button-outline" id="mission-hub-close" type="button">← Về Experience</button></div>
             <div class="mission-hub-summary" id="mission-hub-summary"><span>Đang tải dữ liệu nhiệm vụ…</span></div>
             <div class="mission-list" id="member-mission-list" aria-live="polite"><div class="mission-empty">Đang tải nhiệm vụ…</div></div>
             <section class="mission-submission-history"><h3>Lịch sử bài nộp</h3><div id="member-mission-submissions"><p>Đang tải lịch sử…</p></div></section>
-          </section>
-          <p class="member-space-note">Lưu ý: Đây là khung điều hướng và kiến trúc Member Space. Những module ghi “Đang tích hợp/Đang xây dựng” chưa thực hiện giao dịch hoặc ghi dữ liệu.</p>
-        </section>
+        <p class="member-space-note">Lưu ý: Đây là khung điều hướng và kiến trúc Member Space. Những module ghi “Đang tích hợp/Đang xây dựng” chưa thực hiện giao dịch hoặc ghi dữ liệu.</p>
         <section class="social-space hidden" id="social-space" aria-labelledby="social-space-title">
           <div class="social-space-heading"><div><span class="section-kicker">XNC SHARED CORE · SOCIAL</span><h2 id="social-space-title">Friends &amp; Chat</h2><p>Không gian kết nối thành viên XNC. Giao diện đã được bổ sung; kết nối dữ liệu sẽ triển khai theo từng giai đoạn.</p></div><button class="button button-outline" id="close-social-space" type="button">← Về Experience</button></div>
           <div class="social-tabs" role="tablist" aria-label="Friends và Chat"><button class="social-tab active" type="button" role="tab" aria-selected="true" data-social-tab="friends">♧ Bạn bè</button><button class="social-tab" type="button" role="tab" aria-selected="false" data-social-tab="chat">✉ Tin nhắn</button></div>

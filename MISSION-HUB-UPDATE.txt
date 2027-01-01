@@ -1,0 +1,16 @@
+XNC NEXT — MISSIONS & REWARDS HUB (Foundation UI)
+
+Changes:
+- Added a clickable Missions & Rewards launcher card in Experience.
+- Promoted the existing mission hub out of Member Space into its own Experience sub-view.
+- Preserved existing Firestore reads, mission submission callable, and submission history rendering.
+- Member Space > Missions still opens the same shared mission hub.
+- Mission hub close button returns to the correct previous view.
+- Added responsive mobile layout for mission cards.
+
+Important:
+- This update does not change Firestore data or Firebase security rules.
+- It does not create or credit XP/Coin/CP balances.
+- Mission submission still requires an authenticated Member account and the existing submitMissionCompletion callable.
+- Deploy the web files to Netlify. No Firebase Functions deployment is required by this UI-only change.
+- Mission data must already exist in the Firestore `missions` collection with status `open` or `approved`.

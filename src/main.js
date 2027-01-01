@@ -536,21 +536,32 @@ function setupMemberSpace() {
     $("experience-area").scrollIntoView({ behavior: "smooth", block: "start" });
   });
   const missionHub = $("member-mission-hub");
-  const openMissions = () => {
-    if (!currentUser) return toast("Vui lòng đăng nhập bằng tài khoản Member để sử dụng nhiệm vụ.");
+  let missionReturnTarget = "experience";
+  const openMissions = (returnTarget = "experience") => {
+    if (!currentUser) return toast("Vui lòng đăng nhập bằng tài khoản Member để xem và tham gia nhiệm vụ.");
+    missionReturnTarget = returnTarget;
     view.classList.add("hidden");
+    grid.classList.add("hidden");
     missionHub?.classList.remove("hidden");
     void loadMemberMissionsCard(currentUser);
     missionHub?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
+  $("open-missions-hub")?.addEventListener("click", () => openMissions("experience"));
   const missionCard = [...view.querySelectorAll(".member-space-card")].find(item => item.querySelector("h3")?.textContent.trim() === "Missions");
   if (missionCard && !missionCard.querySelector("[data-open-missions]")) {
     const button = document.createElement("button"); button.type = "button"; button.className = "button button-outline"; button.dataset.openMissions = "true"; button.textContent = "Mở nhiệm vụ"; missionCard.append(button);
   }
-  missionCard?.querySelector("[data-open-missions]")?.addEventListener("click", openMissions);
+  missionCard?.querySelector("[data-open-missions]")?.addEventListener("click", () => openMissions("member"));
   $("mission-hub-close")?.addEventListener("click", () => {
-    missionHub?.classList.add("hidden"); view.classList.remove("hidden");
-    view.scrollIntoView({ behavior: "smooth", block: "start" });
+    missionHub?.classList.add("hidden");
+    if (missionReturnTarget === "member") {
+      view.classList.remove("hidden");
+      view.scrollIntoView({ behavior: "smooth", block: "start" });
+    } else {
+      view.classList.add("hidden");
+      grid.classList.remove("hidden");
+      $("experience-area")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   });
   missionHub?.addEventListener("submit", async event => {
     const form = event.target.closest("[data-mission-submit]");
