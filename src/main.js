@@ -416,7 +416,14 @@ function setActiveArea(area, { persist = true } = {}) {
     catch (error) { console.warn("Could not save selected XNC area:", error); }
   }
 
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  // Navigate to the selected workspace instead of returning to the always-visible hero.
+  const targetPanel = document.querySelector(`[data-tab-panel="${allowedArea}"]`);
+  if (targetPanel) {
+    targetPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+  } else {
+    console.warn(`[XNC Navigation] Missing workspace panel: ${allowedArea}`);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
 }
 function showAdminAccess(enabled) {
   isAdmin = enabled;
