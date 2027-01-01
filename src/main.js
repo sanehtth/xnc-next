@@ -5,11 +5,15 @@ import {
 import { readExistingProfile, resolveRole } from "./core/profile.js";
 
 const $ = (id) => document.getElementById(id);
-// Build Admin Center sub-tabs around existing sections without replacing their contents or IDs.
+// Build Admin Center sub-tabs defensively. Never mark setup complete until required nodes exist.
 function setupAdminTabs() {
   const admin = $("admin-area");
   if (!admin || admin.dataset.tabsReady === "true") return;
-  admin.dataset.tabsReady = "true";
+  const nav = admin.querySelector(".admin-tabs");
+  if (!nav) {
+    console.error("[XNC Admin] Missing .admin-tabs navigation.");
+    return;
+  }
   const toolbar = admin.querySelector(".admin-toolbar");
   const help = toolbar?.nextElementSibling;
   const audit = admin.querySelector('[aria-labelledby="profile-audit-title"]');
@@ -19,23 +23,39 @@ function setupAdminTabs() {
   const adminResult = $("admin-result");
   const detail = $("member-detail-panel");
   const profile = admin.querySelector(".profile-panel:not(#member-detail-panel)");
-  const makePanel = (name, hidden = true) => { const panel = document.createElement("div"); panel.className = "admin-tab-panel"; panel.dataset.adminPanel = name; panel.hidden = hidden; return panel; };
-  const overview = makePanel("overview", false);
+  const makePanel = (name) => {
+    const panel = document.createElement("div");
+    panel.className = "admin-tab-panel";
+    panel.dataset.adminPanel = name;
+    panel.hidden = true;
+    return panel;
+  };
+  const overview = makePanel("overview");
   const members = makePanel("members");
   const review = makePanel("approvals");
   const data = makePanel("data");
-  const nav = admin.querySelector(".admin-tabs");
-  if (!nav || !toolbar || !audit || !idm || !approvals || !accountTable) return;
   nav.after(overview, members, review, data);
   [toolbar, help, adminResult, profile].filter(Boolean).forEach(node => overview.append(node));
   [accountTable, detail].filter(Boolean).forEach(node => members.append(node));
-  review.append(approvals);
-  data.append(audit, idm);
-  const activate = name => {
-    admin.querySelectorAll("[data-admin-panel]").forEach(panel => { panel.hidden = panel.dataset.adminPanel !== name; });
-    nav.querySelectorAll("[data-admin-tab]").forEach(tab => { const active = tab.dataset.adminTab === name; tab.classList.toggle("active", active); tab.setAttribute("aria-selected", String(active)); });
+  if (approvals) review.append(approvals);
+  [audit, idm].filter(Boolean).forEach(node => data.append(node));
+  const activate = (name) => {
+    const valid = ["overview", "members", "approvals", "data"].includes(name) ? name : "overview";
+    admin.querySelectorAll("[data-admin-panel]").forEach(panel => {
+      panel.hidden = panel.dataset.adminPanel !== valid;
+    });
+    nav.querySelectorAll("[data-admin-tab]").forEach(tab => {
+      const active = tab.dataset.adminTab === valid;
+      tab.classList.toggle("active", active);
+      tab.setAttribute("aria-selected", String(active));
+    });
   };
-  nav.querySelectorAll("[data-admin-tab]").forEach(tab => tab.addEventListener("click", () => activate(tab.dataset.adminTab)));
+  nav.querySelectorAll("[data-admin-tab]").forEach(tab => {
+    if (tab.dataset.adminBound === "true") return;
+    tab.dataset.adminBound = "true";
+    tab.addEventListener("click", () => activate(tab.dataset.adminTab));
+  });
+  admin.dataset.tabsReady = "true";
   activate("overview");
 }
 

@@ -1127,113 +1127,6 @@ exports.purchaseShopProduct = onCall({ region: REGION }, async request => {
 
 
 // ============================================================
-// XNC MISSION GOVERNANCE v1.1 — creator/system budgets, escrow,
-// auto-approval, participant caps, expiry and admin-only cancellation.
-// ============================================================
-const MISSION_CREATION_ROLES = new Set(['contributor','creator','ceo','admin','founder']);
-function missionAdmin(auth) {
-  return String(auth.token.email || '').toLowerCase() === ADMIN_EMAIL && auth.token.email_verified === true || auth.token.xncAdmin === true;
-}
-function missionInt(value, min, max, label) {
-  const n = Number(value);
-  if (!Number.isSafeInteger(n) || n < min || n > max) throw new HttpsError('invalid-argument', `${label} không hợp lệ.`);
-  return n;
-}
-function missionAccountActive(p) {
-  return effectiveAccountState(p) === 'active' && ['approved','normal'].includes(String(p.status || p.membership?.status || '').toLowerCase());
-}
-exports.createXncMission = onCall({ region: REGION }, async request => {
-  const auth = requireAuth(request);
-  const p = await profile(auth.uid);
-  const role = String(p.role || p.membership?.role || '').toLowerCase();
-  if (!MISSION_CREATION_ROLES.has(role) || !missionAccountActive(p)) throw new HttpsError('permission-denied','Chỉ Contributor trở lên đang hoạt động được tạo nhiệm vụ.');
-  const d = request.data || {};
-  const title = cleanString(d.title,180), description = cleanString(d.description,3000);
-  const source = cleanString(d.budgetSource,20);
-  const rewardCoin = missionInt(d.rewardCoin,1,1000000,'Mức thưởng Coin');
-  if (!title || !description || !['creator','system'].includes(source)) throw new HttpsError('invalid-argument','Thiếu tiêu đề, mô tả hoặc nguồn ngân sách.');
-  const maxParticipants = source === 'creator' ? missionInt(d.maxParticipants,1,10,'Số người tham gia') : null;
-  const durationDays = source === 'creator' ? missionInt(d.durationDays,3,5,'Thời hạn') : (d.durationDays == null ? null : missionInt(d.durationDays,1,3650,'Thời hạn'));
-  const total = source === 'creator' ? rewardCoin * maxParticipants : rewardCoin * (maxParticipants || 1);
-  if (!Number.isSafeInteger(total)) throw new HttpsError('invalid-argument','Ngân sách vượt giới hạn.');
-  const ref = db.collection('missions').doc();
-  await db.runTransaction(async tx => {
-    const memberRef = db.doc(`memberRequests/${auth.uid}`);
-    const memberSnap = await tx.get(memberRef);
-    if (!memberSnap.exists || !missionAccountActive(memberSnap.data())) throw new HttpsError('permission-denied','Tài khoản không còn đủ điều kiện.');
-    if (source === 'creator') {
-      const balance = Number(memberSnap.data().coin || 0);
-      if (!Number.isSafeInteger(balance) || balance < total) throw new HttpsError('failed-precondition','Số dư Coin không đủ để khóa ngân sách.');
-      tx.update(memberRef,{coin:balance-total,updatedAt:FieldValue.serverTimestamp()});
-      tx.create(db.collection('shopTransactions').doc(`mission_escrow_${ref.id}`),{uid:auth.uid,amount:total,currency:'COIN',direction:'debit',type:'mission_escrow',missionId:ref.id,createdAt:FieldValue.serverTimestamp()});
-    }
-    tx.create(ref,{title,description,createdBy:{uid:auth.uid,email:auth.token.email||'',role},creatorUid:auth.uid,budget:{source,currency:'COIN',rewardPerParticipant:rewardCoin,total:source==='creator'?total:null,reserved:source==='creator'?total:0,paid:0,refunded:0,status:source==='creator'?'escrow':'pending_admin'},participantPolicy:{minParticipants:1,maxParticipants,unlimited:source==='system'},durationPolicy:{mode:source==='creator'?'fixed':(durationDays===null?'unlimited':'fixed'),durationDays,editableBy:source==='creator'?'creator_before_open':'admin_founder'},status:source==='creator'?'pending_auto_review':'pending_admin',autoApproveAt:source==='creator'?new Date(Date.now()+45*60*1000):null,participantCount:0,createdAt:FieldValue.serverTimestamp(),updatedAt:FieldValue.serverTimestamp()});
-  });
-  return {ok:true,missionId:ref.id,status:source==='creator'?'pending_auto_review':'pending_admin',escrow:source==='creator'?total:0};
-});
-exports.reviewXncMission = onCall({ region: REGION }, async request => {
-  const auth = await requireAdmin(request);
-  const id=cleanString(request.data?.missionId,120), decision=cleanString(request.data?.decision,20), note=cleanString(request.data?.note,500);
-  if(!id||!['approve','reject'].includes(decision)) throw new HttpsError('invalid-argument','Quyết định không hợp lệ.');
-  const ref=db.doc(`missions/${id}`);
-  await db.runTransaction(async tx=>{
-    const snap=await tx.get(ref); if(!snap.exists) throw new HttpsError('not-found','Không tìm thấy nhiệm vụ.');
-    const m=snap.data(); if(m.status!=='pending_admin') throw new HttpsError('failed-precondition','Nhiệm vụ không ở hàng chờ Admin.');
-    const updates={status:decision==='approve'?'open':'rejected',reviewedBy:auth.uid,reviewedAt:FieldValue.serverTimestamp(),reviewNote:note,updatedAt:FieldValue.serverTimestamp()};
-    if(decision==='approve' && m.durationPolicy?.mode==='fixed') { updates.openedAt=FieldValue.serverTimestamp(); updates.endAt=new Date(Date.now()+Number(m.durationPolicy.durationDays||1)*86400000); }
-    tx.update(ref,updates);
-  });
-  return {ok:true,decision};
-});
-exports.cancelXncMission = onCall({ region: REGION }, async request => {
-  const auth=await requireAdmin(request); const id=cleanString(request.data?.missionId,120), reason=cleanString(request.data?.reason,500);
-  if(!id||!reason) throw new HttpsError('invalid-argument','Cần mã nhiệm vụ và lý do hủy.');
-  const ref=db.doc(`missions/${id}`); let refunded=0;
-  await db.runTransaction(async tx=>{
-    const snap=await tx.get(ref); if(!snap.exists) throw new HttpsError('not-found','Không tìm thấy nhiệm vụ.');
-    const m=snap.data(); if(['cancelled','closed','rejected'].includes(m.status)) throw new HttpsError('failed-precondition','Nhiệm vụ đã kết thúc.');
-    const b=m.budget||{}; refunded=Math.max(0,Number(b.reserved||0)-Number(b.paid||0)-Number(b.refunded||0));
-    if(refunded>0 && b.source==='creator') {
-      const mr=db.doc(`memberRequests/${m.creatorUid}`), ms=await tx.get(mr);
-      if(ms.exists) tx.update(mr,{coin:Number(ms.data().coin||0)+refunded,updatedAt:FieldValue.serverTimestamp()});
-      tx.create(db.collection('shopTransactions').doc(`mission_refund_${id}`),{uid:m.creatorUid,amount:refunded,currency:'COIN',direction:'credit',type:'mission_refund',missionId:id,createdAt:FieldValue.serverTimestamp()});
-    }
-    tx.update(ref,{status:'cancelled',cancelledBy:auth.uid,cancelReason:reason,cancelledAt:FieldValue.serverTimestamp(),budget:{...b,refunded:Number(b.refunded||0)+refunded,reserved:Math.max(0,Number(b.reserved||0)-refunded),status:refunded?'refunded':b.status},updatedAt:FieldValue.serverTimestamp()});
-  });
-  return {ok:true,refunded};
-});
-exports.claimXncMission = onCall({ region: REGION }, async request => {
-  const auth=requireAuth(request); const p=await requireMissionMember(auth); if(!missionAccountActive(p)) throw new HttpsError('permission-denied','Tài khoản không hoạt động.');
-  const id=cleanString(request.data?.missionId,120); if(!id) throw new HttpsError('invalid-argument','Thiếu mã nhiệm vụ.');
-  const ref=db.doc(`missions/${id}`);
-  await db.runTransaction(async tx=>{
-    const snap=await tx.get(ref); if(!snap.exists) throw new HttpsError('not-found','Không tìm thấy nhiệm vụ.'); const m=snap.data();
-    if(m.status!=='open') throw new HttpsError('failed-precondition','Nhiệm vụ không mở.');
-    if(m.endAt && m.endAt.toMillis && m.endAt.toMillis()<=Date.now()) throw new HttpsError('deadline-exceeded','Nhiệm vụ đã hết hạn.');
-    const max=m.participantPolicy?.maxParticipants; const count=Number(m.participantCount||0);
-    if(max!==null && max!==undefined && count>=max) throw new HttpsError('resource-exhausted','Nhiệm vụ đã đủ người.');
-    const claimRef=db.doc(`missionParticipants/${id}_${auth.uid}`); const existing=await tx.get(claimRef); if(existing.exists) throw new HttpsError('already-exists','Bạn đã nhận nhiệm vụ này.');
-    tx.create(claimRef,{missionId:id,uid:auth.uid,status:'accepted',claimedAt:FieldValue.serverTimestamp()});
-    tx.update(ref,{participantCount:count+1,status:max!==null&&max!==undefined&&count+1>=max?'full':'open',updatedAt:FieldValue.serverTimestamp()});
-  }); return {ok:true};
-});
-exports.expireXncMissions = onSchedule({schedule:'every 15 minutes',timeZone:'Asia/Ho_Chi_Minh',region:REGION,timeoutSeconds:300},async()=>{
-  const now=new Date(); const q=await db.collection('missions').where('endAt','<=',now).limit(100).get();
-  for(const doc of q.docs) await db.runTransaction(async tx=>{
-    const snap=await tx.get(doc.ref); if(!snap.exists)return; const m=snap.data();
-    if(!['open','full'].includes(m.status))return;
-    const b=m.budget||{}; const refund=b.source==='creator'?Math.max(0,Number(b.total||0)-Number(b.paid||0)-Number(b.refunded||0)):0;
-    if(refund>0){const mr=db.doc(`memberRequests/${m.creatorUid}`);const ms=await tx.get(mr);if(ms.exists)tx.update(mr,{coin:Number(ms.data().coin||0)+refund,updatedAt:FieldValue.serverTimestamp()});tx.create(db.collection('shopTransactions').doc(`mission_expire_refund_${doc.id}`),{uid:m.creatorUid,amount:refund,currency:'COIN',direction:'credit',type:'mission_expiry_refund',missionId:doc.id,createdAt:FieldValue.serverTimestamp()});}
-    tx.update(doc.ref,{status:'closed',closedReason:'expired',closedAt:FieldValue.serverTimestamp(),budget:{...b,refunded:Number(b.refunded||0)+refund,reserved:Math.max(0,Number(b.reserved||0)-refund),status:refund?'refunded':b.status},updatedAt:FieldValue.serverTimestamp()});
-  });
-});
-
-exports.autoApproveCreatorMissions = onSchedule({schedule:'every 5 minutes',timeZone:'Asia/Ho_Chi_Minh',region:REGION,timeoutSeconds:300},async()=>{
-  const now=new Date(); const q=await db.collection('missions').where('status','==','pending_auto_review').where('autoApproveAt','<=',now).limit(100).get();
-  for(const doc of q.docs) await db.runTransaction(async tx=>{const snap=await tx.get(doc.ref);if(!snap.exists||snap.data().status!=='pending_auto_review')return;const m=snap.data();const pSnap=await tx.get(db.doc(`memberRequests/${m.creatorUid}`));if(!pSnap.exists||!missionAccountActive(pSnap.data())){tx.update(doc.ref,{status:'revision_required',autoReviewNote:'Tài khoản người tạo cần được kiểm tra.',updatedAt:FieldValue.serverTimestamp()});return;}const updates={status:'open',autoApproved:true,approvedAt:FieldValue.serverTimestamp(),openedAt:FieldValue.serverTimestamp(),updatedAt:FieldValue.serverTimestamp()};if(m.durationPolicy?.mode==='fixed')updates.endAt=new Date(Date.now()+Number(m.durationPolicy.durationDays)*86400000);tx.update(doc.ref,updates);});
-});
-
-// ============================================================
 // XNC PHASE 3 — MISSION COMPLETION & CONTRIBUTION POINTS
 // A member submits evidence; Admin/Founder reviews; rewards are
 // granted exactly once inside a Firestore transaction.
@@ -1262,7 +1155,7 @@ exports.submitMissionCompletion = onCall({ region: REGION }, async request => {
   const missionSnap = await db.doc(`missions/${missionId}`).get();
   if (!missionSnap.exists) throw new HttpsError("not-found", "Không tìm thấy nhiệm vụ.");
   const mission = missionSnap.data();
-  if (!["approved", "open", "full"].includes(String(mission.status || "").toLowerCase())) {
+  if (!["approved", "open"].includes(String(mission.status || "").toLowerCase())) {
     throw new HttpsError("failed-precondition", "Nhiệm vụ hiện không mở để nhận bài nộp.");
   }
   const missionTitle = cleanString(mission.title || mission.name || mission.missionTitle, 180) || "Nhiệm vụ XNC";
@@ -1292,19 +1185,14 @@ exports.reviewMissionCompletion = onCall({ region: REGION }, async request => {
     if (item.uid === auth.uid) throw new HttpsError("permission-denied", "Không thể tự duyệt bài của mình.");
     const memberRef = db.doc(`memberRequests/${item.uid}`);
     const memberSnap = await tx.get(memberRef);
-    const missionRef = db.doc(`missions/${item.missionId}`);
-    const missionSnap = await tx.get(missionRef);
     if (!memberSnap.exists) throw new HttpsError("not-found", "Không tìm thấy hồ sơ thành viên.");
-    if (!missionSnap.exists) throw new HttpsError("not-found", "Không tìm thấy nhiệm vụ.");
     if (decision === "reject") {
       tx.update(ref, { status: "rejected", reviewNote: note, reviewedBy: auth.uid,
         reviewedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
       return;
     }
     const rewards = request.data?.rewards || {};
-    const missionData = missionSnap.data();
-    const xp = Number(rewards.xp || 0), cp = Number(rewards.cp || 0);
-    const coin = missionData.budget?.source === "creator" ? Number(missionData.budget.rewardPerParticipant || 0) : Number(rewards.coin || 0);
+    const xp = Number(rewards.xp || 0), cp = Number(rewards.cp || 0), coin = Number(rewards.coin || 0);
     // Reward values are configured on the mission submission only by trusted admin tools.
     if (![xp, cp, coin].every(Number.isSafeInteger) ||
         xp < 0 || cp < 0 || coin < 0 ||
@@ -1318,12 +1206,6 @@ exports.reviewMissionCompletion = onCall({ region: REGION }, async request => {
     const nextCoin = Number(m.coin || 0) + coin;
     if (![nextXp, nextCp, nextCoin].every(Number.isSafeInteger)) {
       throw new HttpsError("failed-precondition", "Số dư thành viên không hợp lệ.");
-    }
-    if (missionData.budget?.source === "creator") {
-      const remaining = Number(missionData.budget.total || 0) - Number(missionData.budget.paid || 0) - Number(missionData.budget.refunded || 0);
-      if (coin <= 0 || remaining < coin) throw new HttpsError("failed-precondition", "Quỹ nhiệm vụ không đủ để trả thưởng.");
-      const paid = Number(missionData.budget.paid || 0) + coin;
-      tx.update(missionRef, { budget: { ...missionData.budget, paid, reserved: Math.max(0, Number(missionData.budget.total || 0) - paid - Number(missionData.budget.refunded || 0)), status: paid >= Number(missionData.budget.total || 0) ? "paid" : "partially_paid" }, updatedAt: FieldValue.serverTimestamp() });
     }
     tx.update(memberRef, { xp: nextXp, contributionPoints: nextCp, coin: nextCoin,
       updatedAt: FieldValue.serverTimestamp() });
